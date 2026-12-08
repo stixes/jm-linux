@@ -1,0 +1,15 @@
+# Writable Nix store: /var/lib/nix bound onto the image's empty /nix.
+# Ordered after tmpfiles (nix-store.conf creates the source), so it sits outside local-fs.target.
+[Unit]
+Description=Nix store (/var/lib/nix)
+DefaultDependencies=no
+RequiresMountsFor=/var/lib
+After=systemd-tmpfiles-setup.service
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=/var/lib/nix
+Where=/nix
+Type=none
+Options=bind

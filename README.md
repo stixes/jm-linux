@@ -1,0 +1,34 @@
+# jm-linux
+
+A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https://projectbluefin.io/) (`ghcr.io/ublue-os/bluefin-dx:stable`) with a few additions for [stixes](https://github.com/stixes)' daily driver.
+
+## What it adds
+
+- **Nix**: multi-user `nix` with the store on `/var/lib/nix`, bind-mounted at `/nix`.
+- **Brave Origin**, from Brave's RPM repository.
+- **Wired NIC as `eth0`**: a stable name for docks and onboard ports; wifi is untouched.
+- **ujust recipes** (`ujust --list`, group `jm-linux`): `jm-brew [base|dev|fonts|all]` installs Homebrew bundles; `jm-claude-desktop` / `jm-claude-desktop-remove` manage Claude Desktop in an Ubuntu distrobox.
+- **Flatpaks** preinstalled on first boot: Firefox, Slack, DBeaver.
+- **libvirt** enabled for virt-manager on fresh installs (systemd preset).
+
+## Builds and updates
+
+GitHub Actions builds the image on pushes to `main` and every Saturday, pushes it to `ghcr.io/stixes/jm-linux:latest` and signs it with cosign. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it. The package is private; pulling needs a `read:packages` credential in `/etc/ostree/auth.json`.
+
+```bash
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/stixes/jm-linux:latest
+```
+
+## Local work
+
+```bash
+just build             # localhost/jm-linux:latest
+just deploy-local      # boot this machine into the local build
+just deploy-published  # back to the signed CI image
+just vm-disk vm-run    # qcow2 of the local build, booted in a browser VM
+just lint fmt-check
+```
+
+## License
+
+[Apache-2.0](LICENSE). The local VM recipes and layout follow Universal Blue's [image-template](https://github.com/ublue-os/image-template) (Apache-2.0).

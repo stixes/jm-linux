@@ -1,0 +1,10 @@
+# Flatpaks installed on first boot (flatpak-preinstall(5)).
+
+[Flatpak Preinstall org.mozilla.firefox]
+Branch=stable
+
+[Flatpak Preinstall com.slack.Slack]
+Branch=stable
+
+[Flatpak Preinstall io.dbeaver.DBeaverCommunity]
+Branch=stable

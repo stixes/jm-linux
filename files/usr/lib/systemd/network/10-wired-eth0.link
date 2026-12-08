@@ -1,0 +1,10 @@
+# Wired NICs (onboard, USB dock) are named eth0; wifi keeps its predictable name.
+# Path= matches hardware only (udev ID_PATH), so docker/bridge/veth devices are untouched.
+# Name= applies because no NamePolicy= is set; 10- sorts ahead of 99-default.link.
+# A second wired NIC cannot also take eth0 and keeps the kernel's ethN.
+[Match]
+Type=ether
+Path=pci-* usb-* platform-*
+
+[Link]
+Name=eth0

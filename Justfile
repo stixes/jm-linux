@@ -1,0 +1,50 @@
+# Local build, test and deploy. CI publishes the signed ghcr.io/stixes/jm-linux:latest.
+
+image := "localhost/jm-linux:latest"
+published := "ghcr.io/stixes/jm-linux:latest"
+
+default:
+    @just --list
+
+# Build the image into user podman storage
+build:
+    podman build --pull=newer -t {{ image }} .
+
+# Boot this machine into the local build (active after reboot)
+deploy-local: build
+    podman save {{ image }} | sudo podman load
+    sudo bootc switch --transport containers-storage {{ image }}
+
+# Track the signed CI image (active after reboot)
+deploy-published:
+    sudo bootc switch --enforce-container-sigpolicy {{ published }}
+
+# Build a qcow2 disk of the local build into vm/output/ (bootc-image-builder)
+vm-disk: build
+    podman save {{ image }} | sudo podman load
+    mkdir -p vm/output
+    sudo podman run --rm --privileged --pull=newer \
+        --security-opt label=type:unconfined_t \
+        -v ./vm/disk.toml:/config.toml:ro \
+        -v ./vm/output:/output \
+        -v /var/lib/containers/storage:/var/lib/containers/storage \
+        quay.io/centos-bootc/bootc-image-builder:latest \
+        --type qcow2 --rootfs btrfs {{ image }}
+    sudo chown -R "$(id -u):$(id -g)" vm/output
+
+# Boot vm/output's qcow2; console at http://localhost:8006
+vm-run:
+    podman run --rm --privileged --device /dev/kvm \
+        -p 127.0.0.1:8006:8006 \
+        -e CPU_CORES=4 -e RAM_SIZE=8G -e DISK_SIZE=64G -e TPM=Y \
+        -v ./vm/output/qcow2/disk.qcow2:/boot.qcow2 \
+        docker.io/qemux/qemu
+
+# shellcheck the build steps
+lint:
+    shellcheck build/*.sh
+
+# Check formatting of the Justfile and ujust recipes
+fmt-check:
+    just --unstable --fmt --check
+    just --unstable --fmt --check --justfile ujust/jm-linux.just

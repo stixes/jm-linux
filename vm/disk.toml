@@ -1,0 +1,4 @@
+# bootc-image-builder disk layout for `just vm-disk`.
+[[customizations.filesystem]]
+mountpoint = "/"
+minsize = "30 GiB"

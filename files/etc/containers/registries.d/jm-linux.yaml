@@ -1,0 +1,4 @@
+# Fetches the cosign signatures policy.json requires for this image (build/40-image-trust.sh).
+docker:
+  ghcr.io/stixes/jm-linux:
+    use-sigstore-attachments: true

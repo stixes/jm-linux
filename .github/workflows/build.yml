@@ -1,0 +1,90 @@
+name: Build jm-linux
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md']
+  schedule:
+    - cron: '0 6 * * 6'   # Saturday; Bluefin's weekly stable lands Tuesday ~02:00 UTC
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/stixes/jm-linux
+  TAG: latest
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false   # a cancel between Push and Sign would leave :latest unsigned
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Lint
+        run: shellcheck build/*.sh
+
+      - name: Maximize build space
+        # Removes preinstalled toolchains; the ~15G base plus build need the freed root disk.
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+
+      - name: Build image
+        # The source label links the GHCR package to this repo (visibility, Actions access).
+        run: |
+          podman build --pull=newer \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            -t "jm-linux:${TAG}" .
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        # Writes ~/.docker/config.json, read by cosign and podman alike.
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4.5.1
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        id: push
+        run: |
+          podman push --digestfile=/tmp/digest "jm-linux:${TAG}" "${IMAGE}:${TAG}"
+          echo "digest=$(< /tmp/digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        if: github.event_name != 'pull_request'
+        # Installer v4.1.2 + cosign v3.1.2 is a matched pair; the action has no floating v4 tag.
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: 'v3.1.2'
+
+      - name: Sign image
+        if: github.event_name != 'pull_request'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ""
+          DIGEST: ${{ steps.push.outputs.digest }}
+        # Legacy .sig tag: containers-policy cannot read the new bundle format.
+        # No public Rekor entry; the laptop verifies by key only.
+        run: |
+          cosign sign -y --new-bundle-format=false --use-signing-config=false \
+            --tlog-upload=false \
+            --key env://COSIGN_PRIVATE_KEY \
+            "${IMAGE}@${DIGEST}"
+
+      - name: Verify signature
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign verify --insecure-ignore-tlog \
+            --key files/usr/lib/pki/containers/jm-linux.pub \
+            "${IMAGE}@${DIGEST}" > /dev/null

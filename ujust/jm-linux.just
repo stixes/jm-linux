@@ -1,0 +1,63 @@
+# vim: set ft=make :
+# jm-linux recipes, imported by ujust as 60-custom.just.
+
+brew_dir := "/usr/share/jm-linux/brew"
+
+# Install a jm-linux Brewfile: base, dev, fonts or all
+[group('jm-linux')]
+jm-brew set="all":
+    #!/usr/bin/bash
+    set -euo pipefail
+    if [[ "{{ set }}" == all ]]; then
+        files=({{ brew_dir }}/*.Brewfile)
+    else
+        files=("{{ brew_dir }}/{{ set }}.Brewfile")
+    fi
+    for f in "${files[@]}"; do
+        echo "==> brew bundle ${f##*/}"
+        brew bundle --file "${f}"
+    done
+
+# Install or upgrade Claude Desktop in an Ubuntu distrobox with its own home
+[group('jm-linux')]
+jm-claude-desktop:
+    #!/usr/bin/bash
+    set -euo pipefail
+    box=claude-desktop
+    podman container exists "${box}" || distrobox create --yes --no-entry \
+        --name "${box}" --image quay.io/toolbx/ubuntu-toolbox:24.04 \
+        --home "${HOME}/.local/distrobox-home/${box}"
+    distrobox enter "${box}" -- bash -euo pipefail -s <<'SETUP'
+    # Anthropic's apt signing key, accepted only with this fingerprint.
+    fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+    keyring=/usr/share/keyrings/claude-desktop.asc
+    sudo apt-get update -qq && sudo apt-get install -y -qq curl gnupg
+    key="$(mktemp)"
+    curl -fsSL -o "${key}" https://downloads.claude.ai/claude-desktop/key.asc
+    # Primary-key fingerprints only; subkeys follow their primary as further fpr lines.
+    primaries="$(gpg --show-keys --with-colons "${key}" |
+        awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')"
+    if [[ "${primaries}" != "${fingerprint}" ]]; then
+        echo "Unexpected key(s) in key.asc: ${primaries}" >&2
+        exit 1
+    fi
+    sudo install -m 0644 "${key}" "${keyring}"
+    echo "deb [signed-by=${keyring}] https://downloads.claude.ai/claude-desktop/apt/stable stable main" |
+        sudo tee /etc/apt/sources.list.d/claude-desktop.list > /dev/null
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y claude-desktop
+    distrobox-export --app claude-desktop --export-label none
+    SETUP
+
+# Remove Claude Desktop, its distrobox and its home (sign-in and app data)
+[group('jm-linux')]
+jm-claude-desktop-remove:
+    #!/usr/bin/bash
+    set -euo pipefail
+    box=claude-desktop
+    gum confirm "Remove the ${box} distrobox and ~/.local/distrobox-home/${box}?" || exit 0
+    if podman container exists "${box}"; then
+        distrobox enter "${box}" -- distrobox-export --app claude-desktop --delete || true
+        distrobox rm --force "${box}"
+    fi
+    rm -rf "${HOME}/.local/distrobox-home/${box}"
