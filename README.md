@@ -13,7 +13,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 
 ## Builds and updates
 
-GitHub Actions builds the image on pushes to `main` and every Saturday, pushes it to `ghcr.io/stixes/jm-linux:latest` and signs it with cosign. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it. The package is private; pulling needs a `read:packages` credential in `/etc/ostree/auth.json`.
+GitHub Actions builds the image on pushes to `main` and every Saturday, pushes it to `ghcr.io/stixes/jm-linux:latest` and signs it with cosign. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
 
 ```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/stixes/jm-linux:latest

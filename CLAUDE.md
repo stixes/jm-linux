@@ -19,7 +19,7 @@ vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 - `supported` in `build/00-fedora-release.sh` is the Fedora release the steps are written for; raising it is a deliberate upgrade.
 - ujust recipe names start with `jm-` (one justfile shared with Bluefin's recipes).
 - Services the image needs are enabled in `build/` with `systemctl enable`, so existing installs pick them up through `/etc`. Optional ones (libvirt) use the preset in `files/`, which reaches fresh installs only.
-- One tag, `latest`. Pull credential for the private package: `/etc/ostree/auth.json`.
+- One tag, `latest`. Repo and package are public; pulls need no credential.
 - Signing: legacy `.sig` tag, no Rekor upload (`--tlog-upload=false`); `policy.json` verifies by key only. The private key is the repo secret `SIGNING_SECRET`.
 - Check with `just lint` and `just fmt-check`.
 - Commit as `Jesper Mathiassen <1520848+stixes@users.noreply.github.com>`, set in repo-local git config. Confirm `git config user.email` shows it before every commit (fresh clone: set it first).
