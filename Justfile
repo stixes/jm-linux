@@ -2,6 +2,7 @@
 
 image := "localhost/jm-linux:latest"
 published := "ghcr.io/stixes/jm-linux:latest"
+base := "ghcr.io/ublue-os/bluefin-dx:stable"
 
 default:
     @just --list
@@ -48,3 +49,10 @@ lint:
 fmt-check:
     just --unstable --fmt --check
     just --unstable --fmt --check --justfile ujust/jm-linux.just
+
+# Remove local builds (user and root storage), the pulled base, dangling layers and vm/output
+clean:
+    -podman rmi --force {{ image }} {{ base }}
+    podman image prune --force
+    -sudo podman rmi --force {{ image }}
+    rm -rf vm/output

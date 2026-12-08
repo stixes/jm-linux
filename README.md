@@ -4,11 +4,12 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 
 ## What it adds
 
+- **JM-Linux branding** in `os-release`, which titles the boot menu entries.
 - **Nix**: multi-user `nix` with the store on `/var/lib/nix`, bind-mounted at `/nix`.
 - **Brave Origin**, from Brave's RPM repository.
 - **Wired NIC as `eth0`**: a stable name for docks and onboard ports; wifi is untouched.
 - **ujust recipes** (`ujust --list`, group `jm-linux`): `jm-brew [base|dev|fonts|all]` installs Homebrew bundles; `jm-claude-desktop` / `jm-claude-desktop-remove` manage Claude Desktop in an Ubuntu distrobox.
-- **Flatpaks** preinstalled on first boot: Firefox, Slack, DBeaver.
+- **Flatpaks** preinstalled on first boot: Firefox, Slack.
 - **libvirt** enabled for virt-manager on fresh installs (systemd preset).
 
 ## Builds and updates
@@ -27,6 +28,7 @@ just deploy-local      # boot this machine into the local build
 just deploy-published  # back to the signed CI image
 just vm-disk vm-run    # qcow2 of the local build, booted in a browser VM
 just lint fmt-check
+just clean             # remove local builds, the pulled base and vm/output
 ```
 
 ## License

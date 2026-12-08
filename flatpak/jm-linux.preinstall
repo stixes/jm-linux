@@ -5,6 +5,3 @@ Branch=stable
 
 [Flatpak Preinstall com.slack.Slack]
 Branch=stable
-
-[Flatpak Preinstall io.dbeaver.DBeaverCommunity]
-Branch=stable
