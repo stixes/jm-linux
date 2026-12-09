@@ -18,6 +18,11 @@ jm-brew set="all":
         brew bundle --file "${f}"
     done
 
+# Install or upgrade the development tools (dev Brewfile)
+[group('jm-linux')]
+jm-setup-dev-tools:
+    brew bundle --file {{ brew_dir }}/dev.Brewfile
+
 # Install or upgrade Claude Desktop in an Ubuntu distrobox with its own home
 [group('jm-linux')]
 jm-claude-desktop:
