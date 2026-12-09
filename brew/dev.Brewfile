@@ -7,5 +7,8 @@ brew "kubectl"
 brew "node"
 
 brew "gemini-cli"
+brew "herdr"
 brew "opencode"
+brew "openspec"
+cask "antigravity-cli"
 cask "claude-code"
