@@ -24,6 +24,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write          # Sigstore signing of the GitHub attestations
+      attestations: write
+      security-events: write   # SARIF upload to code scanning
 
     steps:
       - name: Checkout
@@ -88,3 +91,65 @@ jobs:
           cosign verify --insecure-ignore-tlog \
             --key files/usr/lib/pki/containers/jm-linux.pub \
             "${IMAGE}@${DIGEST}" > /dev/null
+
+      - name: Install syft
+        if: github.event_name != 'pull_request'
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+      - name: Generate SBOM
+        if: github.event_name != 'pull_request'
+        # Scans the mounted rootfs; an image source holds the whole layer tree in RAM.
+        # Package-level CycloneDX stays under the 16 MB attestation cap; the kernel RPMs cover its ~4900 modules.
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          SYFT_FILE_METADATA_SELECTION: none
+          SYFT_RELATIONSHIPS_PACKAGE_FILE_OWNERSHIP: 'false'
+        run: |
+          podman unshare sh -ec 'root=$(podman image mount "jm-linux:${TAG}")
+            "$SYFT" scan "dir:${root}" \
+            --source-name jm-linux --override-default-catalogers image \
+            --select-catalogers -file,-linux-kernel-cataloger \
+            -o cyclonedx-json=sbom.cdx.json'
+
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        continue-on-error: true   # public Sigstore; the laptop trusts the key signature above
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest SBOM
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: true
+
+      - name: Set scan distro
+        if: github.event_name != 'pull_request'
+        # os-release ID is bluefin; grype matches RPMs only against fedora:<release>.
+        run: echo "GRYPE_DISTRO=fedora:$(sed -n 's/^supported=//p' build/00-fedora-release.sh)" >> "$GITHUB_ENV"
+
+      - name: Scan SBOM
+        if: github.event_name != 'pull_request'
+        id: scan
+        continue-on-error: true   # visibility only; findings, DB or upload trouble never fail the build
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: sbom.cdx.json
+          only-fixed: true
+          fail-build: false
+          output-format: sarif
+
+      - name: Upload scan results
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}

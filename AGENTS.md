@@ -10,7 +10,8 @@ build/NN-*.sh          # build steps, run in order by build/main.sh
 files/                 # overlaid on /: systemd units and drop-ins, tmpfiles, link file, preset, image trust
 brew/ flatpak/ ujust/  # installed by build/10-user-extras.sh
 vm/disk.toml           # bootc-image-builder config for `just vm-disk`
-.github/workflows/build.yml  # PR: lint + build. main push + Saturday cron: build, push, sign, verify
+.github/dependabot.yml       # weekly GitHub Actions pin updates
+.github/workflows/build.yml  # PR: lint + build. main push + Saturday cron: build, push, sign, verify, SBOM, attest, scan
 ```
 
 ## Rules

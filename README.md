@@ -14,7 +14,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 
 ## Builds and updates
 
-GitHub Actions builds the image on pushes to `main` and every Saturday, pushes it to `ghcr.io/stixes/jm-linux:latest` and signs it with cosign. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
+GitHub Actions builds the image on pushes to `main` and every Saturday, pushes it to `ghcr.io/stixes/jm-linux:latest` and signs it with cosign. Each build also gets GitHub attestations (SLSA build provenance and a CycloneDX SBOM) and a grype scan of that SBOM in the repository's Security tab. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
 
 ```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/stixes/jm-linux:latest
@@ -26,6 +26,7 @@ sudo bootc switch --enforce-container-sigpolicy ghcr.io/stixes/jm-linux:latest
 just build             # localhost/jm-linux:latest
 just deploy-local      # boot this machine into the local build
 just deploy-published  # back to the signed CI image
+just verify            # check the published image's signature and attestations
 just vm-disk vm-run    # qcow2 of the local build, booted in a browser VM
 just lint fmt-check
 just clean             # remove local builds, the pulled base and vm/output

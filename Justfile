@@ -41,6 +41,12 @@ vm-run:
         -v ./vm/output/qcow2/disk.qcow2:/boot.qcow2 \
         docker.io/qemux/qemu
 
+# Verify the published image: cosign key signature, then GitHub provenance and SBOM attestations
+verify:
+    cosign verify --insecure-ignore-tlog --key files/usr/lib/pki/containers/jm-linux.pub {{ published }} > /dev/null
+    gh attestation verify oci://{{ published }} -R stixes/jm-linux
+    gh attestation verify oci://{{ published }} -R stixes/jm-linux --predicate-type https://cyclonedx.org/bom
+
 # shellcheck the build steps
 lint:
     shellcheck build/*.sh
