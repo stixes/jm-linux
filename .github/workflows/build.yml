@@ -65,7 +65,7 @@ jobs:
 
       - name: Install cosign
         if: github.event_name != 'pull_request'
-        # Installer v4.1.2 + cosign v3.1.2 is a matched pair; the action has no floating v4 tag.
+        # cosign-release pins the signing binary; installer bumps leave it unchanged.
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.2'
