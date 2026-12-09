@@ -23,7 +23,7 @@ vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 - Services the image needs are enabled in `build/` with `systemctl enable`, so existing installs pick them up through `/etc`. Optional ones (libvirt) use the preset in `files/`, which reaches fresh installs only.
 - One tag, `latest`. Repo and package are public; pulls need no credential.
 - Signing: legacy `.sig` tag, no Rekor upload (`--tlog-upload=false`); `policy.json` verifies by key only. The private key is the repo secret `SIGNING_SECRET`.
-- Check with `just lint` and `just fmt-check`.
+- Check with `just lint`, `just fmt-check` and `just validate-flatpaks`.
 - Changes land on `main` directly (admin bypass of the `build` ruleset). Others contribute through fork PRs only, merged by hand; nobody else gets write access, since branch workflows can read `SIGNING_SECRET`.
 - Commit as `Jesper Mathiassen <1520848+stixes@users.noreply.github.com>`, set in repo-local git config. Confirm `git config user.email` shows it before every commit (fresh clone: set it first).
 - GitHub operations run as `stixes`: `GH_TOKEN=$(gh auth token -u stixes) gh ...`; git push uses the repo-local credential helper.
