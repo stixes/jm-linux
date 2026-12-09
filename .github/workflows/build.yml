@@ -5,7 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths-ignore: ['**/*.md']
+    paths: ['**', '!**/*.md', 'files/**']   # files/ holds markdown that ships in the image
   schedule:
     - cron: '0 6 * * 6'   # Saturday; Bluefin's weekly stable lands Tuesday ~02:00 UTC
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Lint
-        run: shellcheck build/*.sh brew/validate.sh flatpak/validate.sh
+        run: shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh
 
       - name: Validate Brewfiles
         run: |
@@ -58,6 +58,12 @@ jobs:
             --label "org.opencontainers.image.revision=${{ github.sha }}" \
             --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -t "jm-linux:${TAG}" .
+
+      - name: Test dinokeeper
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install opencode
+          tests/dinokeeper.sh "jm-linux:${TAG}"
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'

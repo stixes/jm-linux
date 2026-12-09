@@ -17,8 +17,10 @@ jobs:
         # Fails unless every commit on the branch is Dependabot-signed.
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
-      - name: Auto-merge patch and minor bumps
-        if: contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
+      - name: Auto-merge patch and minor bumps of GitHub Actions
+        if: >-
+          steps.meta.outputs.package-ecosystem == 'github_actions' &&
+          contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
         # Merges once the build check required on main passes.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

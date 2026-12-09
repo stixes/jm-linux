@@ -10,6 +10,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 - **Wired NIC as `eth0`**: a stable name for docks and onboard ports; wifi is untouched.
 - **ujust recipes** (`ujust --list`, group `jm-linux`): `setup-base-tools`, `setup-dev-tools` and `setup-fonts` install the Homebrew bundles; `install-claude-desktop` / `remove-claude-desktop` manage Claude Desktop in an Ubuntu distrobox.
 - **Flatpaks** preinstalled on first boot: Firefox, Slack.
+- **[dinokeeper](https://github.com/stixes/dinokeeper)**, a sysadmin agent: `ujust invoke-dinokeeper [prompt]` opens opencode with an agent that administers the laptop the Bluefin way, least privilege first, with root only through `pkexec`. It comes in as an OCI layer, isolated from your own opencode setup; `/usr/share/dinokeeper/host.md` tells it about jm-linux. You customise it in `~/.local/share/dinokeeper/workspace` (memory, your own rules, providers).
 - **Bluefin's upstream-switching tools removed**: `rebase-helper`, `toggle-devmode`, `changelogs` and `install-system-flatpaks` act on the upstream Bluefin image; `image-info.json` names jm-linux for the login message and fastfetch.
 
 ## Builds and updates
@@ -29,6 +30,7 @@ just deploy-published  # back to the signed CI image
 just verify            # check the published image's signature and attestations
 just vm-disk vm-run    # qcow2 of the local build, booted in a browser VM
 just lint fmt-check
+just test-dinokeeper   # dinokeeper's selftest in the local build
 just clean             # remove local builds, the pulled base and vm/output
 ```
 

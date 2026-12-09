@@ -47,9 +47,13 @@ verify:
     gh attestation verify oci://{{ published }} -R stixes/jm-linux
     gh attestation verify oci://{{ published }} -R stixes/jm-linux --predicate-type https://cyclonedx.org/bom
 
-# shellcheck the build steps and the validators
+# shellcheck the build steps, validators and tests
 lint:
-    shellcheck build/*.sh brew/validate.sh flatpak/validate.sh
+    shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh
+
+# Check dinokeeper in the local build (no model); its behaviour evals run from the dinokeeper repo
+test-dinokeeper:
+    tests/dinokeeper.sh {{ image }}
 
 # Check the Brewfiles' syntax and that every formula and cask exists
 validate-brewfiles:

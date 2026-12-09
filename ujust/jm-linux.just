@@ -1,6 +1,8 @@
 # vim: set ft=make :
 # jm-linux recipes, imported by ujust as 60-custom.just.
 
+import "/usr/share/dinokeeper/dinokeeper.just"
+
 brew_dir := "/usr/share/jm-linux/brew"
 
 # Install or upgrade the everyday CLI tools (base Brewfile)
