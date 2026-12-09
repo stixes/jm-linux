@@ -13,6 +13,7 @@ on:
 env:
   IMAGE: ghcr.io/stixes/jm-linux
   TAG: latest
+  BASE: ghcr.io/ublue-os/bluefin-dx:stable   # the Containerfile FROM; scanned as the findings baseline
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -88,7 +89,7 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          cosign verify --insecure-ignore-tlog \
+          cosign verify --insecure-ignore-tlog --new-bundle-format=false \
             --key files/usr/lib/pki/containers/jm-linux.pub \
             "${IMAGE}@${DIGEST}" > /dev/null
 
@@ -99,18 +100,23 @@ jobs:
 
       - name: Generate SBOM
         if: github.event_name != 'pull_request'
-        # Scans the mounted rootfs; an image source holds the whole layer tree in RAM.
+        # Scans the mounted rootfs of the image and its base; an image source holds the whole layer tree in RAM.
         # Package-level CycloneDX stays under the 16 MB attestation cap; the kernel RPMs cover its ~4900 modules.
+        # /sysroot holds the ostree object copies of /usr.
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
           SYFT_FILE_METADATA_SELECTION: none
           SYFT_RELATIONSHIPS_PACKAGE_FILE_OWNERSHIP: 'false'
         run: |
-          podman unshare sh -ec 'root=$(podman image mount "jm-linux:${TAG}")
-            "$SYFT" scan "dir:${root}" \
-            --source-name jm-linux --override-default-catalogers image \
-            --select-catalogers -file,-linux-kernel-cataloger \
-            -o cyclonedx-json=sbom.cdx.json'
+          podman unshare sh -ec 'scan() {
+              root=$(podman image mount "$1")
+              "$SYFT" scan "dir:${root}" --source-name "$2" \
+                --override-default-catalogers image \
+                --select-catalogers -file,-linux-kernel-cataloger --exclude "./sysroot/**" \
+                -o "cyclonedx-json=$3"
+            }
+            scan "jm-linux:${TAG}" jm-linux sbom.cdx.json
+            scan "$BASE" bluefin-dx base.cdx.json'
 
       - name: Attest build provenance
         if: github.event_name != 'pull_request'
@@ -136,13 +142,36 @@ jobs:
         # os-release ID is bluefin; grype matches RPMs only against fedora:<release>.
         run: echo "GRYPE_DISTRO=fedora:$(sed -n 's/^supported=//p' build/00-fedora-release.sh)" >> "$GITHUB_ENV"
 
-      - name: Scan SBOM
+      - name: Scan base SBOM
         if: github.event_name != 'pull_request'
-        id: scan
+        id: base-scan
         continue-on-error: true   # visibility only; findings, DB or upload trouble never fail the build
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
+          sbom: base.cdx.json
+          only-fixed: true
+          fail-build: false
+          output-format: json
+
+      - name: Ignore base findings
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        # One grype ignore rule per base match: same vulnerability, package, version and path.
+        env:
+          BASE_JSON: ${{ steps.base-scan.outputs.json }}
+        run: |
+          jq '{ignore: ([.matches[] | {vulnerability: .vulnerability.id, package: {name: .artifact.name,
+                version: .artifact.version, location: .artifact.locations[0].path}}] | unique)}' \
+            "$BASE_JSON" > base-ignore.yaml
+
+      - name: Scan SBOM
+        if: github.event_name != 'pull_request'
+        id: scan
+        continue-on-error: true
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
           sbom: sbom.cdx.json
+          config: base-ignore.yaml
           only-fixed: true
           fail-build: false
           output-format: sarif
@@ -153,3 +182,18 @@ jobs:
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
+
+      - name: Scan summary
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_JSON: ${{ steps.base-scan.outputs.json }}
+          SARIF: ${{ steps.scan.outputs.sarif }}
+        run: |
+          base_digest=$(podman image inspect --format '{{.Digest}}' "$BASE")
+          {
+            echo "### Vulnerabilities with a fix available"
+            echo "- Added by jm-linux (code scanning): $(jq '[.runs[].results[]] | length' "$SARIF")"
+            echo "- Inherited from \`${BASE}@${base_digest}\`: $(jq '.matches | length' "$BASE_JSON")"
+            echo "- Bluefin's own SBOM and provenance: \`cosign tree ${BASE}@${base_digest}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

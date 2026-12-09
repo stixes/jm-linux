@@ -43,7 +43,7 @@ vm-run:
 
 # Verify the published image: cosign key signature, then GitHub provenance and SBOM attestations
 verify:
-    cosign verify --insecure-ignore-tlog --key files/usr/lib/pki/containers/jm-linux.pub {{ published }} > /dev/null
+    cosign verify --insecure-ignore-tlog --new-bundle-format=false --key files/usr/lib/pki/containers/jm-linux.pub {{ published }} > /dev/null
     gh attestation verify oci://{{ published }} -R stixes/jm-linux
     gh attestation verify oci://{{ published }} -R stixes/jm-linux --predicate-type https://cyclonedx.org/bom
 
