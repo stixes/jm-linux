@@ -34,7 +34,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Lint
-        run: shellcheck build/*.sh flatpak/validate.sh
+        run: shellcheck build/*.sh brew/validate.sh flatpak/validate.sh
+
+      - name: Validate Brewfiles
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew/validate.sh
 
       - name: Validate Flatpaks
         run: |
@@ -50,6 +55,8 @@ jobs:
         run: |
           podman build --pull=newer \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -t "jm-linux:${TAG}" .
 
       - name: Log in to GHCR

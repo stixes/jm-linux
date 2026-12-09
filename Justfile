@@ -47,9 +47,13 @@ verify:
     gh attestation verify oci://{{ published }} -R stixes/jm-linux
     gh attestation verify oci://{{ published }} -R stixes/jm-linux --predicate-type https://cyclonedx.org/bom
 
-# shellcheck the build steps and the Flatpak validator
+# shellcheck the build steps and the validators
 lint:
-    shellcheck build/*.sh flatpak/validate.sh
+    shellcheck build/*.sh brew/validate.sh flatpak/validate.sh
+
+# Check the Brewfiles' syntax and that every formula and cask exists
+validate-brewfiles:
+    brew/validate.sh
 
 # Check the Flatpak preinstall files against GKeyFile syntax and Flathub
 validate-flatpaks:

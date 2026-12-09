@@ -1,3 +1,0 @@
-# libvirt for virt-manager VMs; presets apply on fresh installs.
-enable libvirtd.service
-enable libvirtd.socket
