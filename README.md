@@ -8,7 +8,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 - **Nix**: multi-user `nix` with the store on `/var/lib/nix`, bind-mounted at `/nix`.
 - **Brave Origin**, from Brave's RPM repository.
 - **Wired NIC as `eth0`**: a stable name for docks and onboard ports; wifi is untouched.
-- **ujust recipes** (`ujust --list`, group `jm-linux`): `jm-brew [base|dev|fonts|all]` installs Homebrew bundles; `jm-setup-dev-tools` installs the dev tools; `jm-claude-desktop` / `jm-claude-desktop-remove` manage Claude Desktop in an Ubuntu distrobox.
+- **ujust recipes** (`ujust --list`, group `jm-linux`): `setup-base-tools`, `setup-dev-tools` and `setup-fonts` install the Homebrew bundles; `install-claude-desktop` / `remove-claude-desktop` manage Claude Desktop in an Ubuntu distrobox.
 - **Flatpaks** preinstalled on first boot: Firefox, Slack.
 - **libvirt** enabled for virt-manager on fresh installs (systemd preset).
 

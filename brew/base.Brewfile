@@ -1,4 +1,4 @@
-# Everyday CLI tools. `ujust jm-brew base`
+# Everyday CLI tools. `ujust setup-base-tools`
 brew "cosign"
 brew "dua-cli"
 brew "envchain"

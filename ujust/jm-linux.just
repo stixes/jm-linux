@@ -3,29 +3,24 @@
 
 brew_dir := "/usr/share/jm-linux/brew"
 
-# Install a jm-linux Brewfile: base, dev, fonts or all
+# Install or upgrade the everyday CLI tools (base Brewfile)
 [group('jm-linux')]
-jm-brew set="all":
-    #!/usr/bin/bash
-    set -euo pipefail
-    if [[ "{{ set }}" == all ]]; then
-        files=({{ brew_dir }}/*.Brewfile)
-    else
-        files=("{{ brew_dir }}/{{ set }}.Brewfile")
-    fi
-    for f in "${files[@]}"; do
-        echo "==> brew bundle ${f##*/}"
-        brew bundle --file "${f}"
-    done
+setup-base-tools:
+    brew bundle --file {{ brew_dir }}/base.Brewfile
 
 # Install or upgrade the development tools (dev Brewfile)
 [group('jm-linux')]
-jm-setup-dev-tools:
+setup-dev-tools:
     brew bundle --file {{ brew_dir }}/dev.Brewfile
+
+# Install or upgrade the terminal and editor fonts (fonts Brewfile)
+[group('jm-linux')]
+setup-fonts:
+    brew bundle --file {{ brew_dir }}/fonts.Brewfile
 
 # Install or upgrade Claude Desktop in an Ubuntu distrobox with its own home
 [group('jm-linux')]
-jm-claude-desktop:
+install-claude-desktop:
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
@@ -56,7 +51,7 @@ jm-claude-desktop:
 
 # Remove Claude Desktop, its distrobox and its home (sign-in and app data)
 [group('jm-linux')]
-jm-claude-desktop-remove:
+remove-claude-desktop:
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop

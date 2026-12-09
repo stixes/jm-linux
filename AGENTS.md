@@ -19,7 +19,7 @@ vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 
 - Packages enter the image only through `dnf5` in `build/`. ujust recipes use Homebrew, Flatpak or distrobox.
 - `supported` in `build/00-fedora-release.sh` is the Fedora release the steps are written for; raising it is a deliberate upgrade.
-- ujust recipe names start with `jm-` (one justfile shared with Bluefin's recipes).
+- ujust recipes follow Bluefin's verb-noun names (`install-`, `setup-`, `remove-`) in group `jm-linux`; `build/10-user-extras.sh` fails on a name Bluefin already defines.
 - Services the image needs are enabled in `build/` with `systemctl enable`, so existing installs pick them up through `/etc`. Optional ones (libvirt) use the preset in `files/`, which reaches fresh installs only.
 - One tag, `latest`. Repo and package are public; pulls need no credential.
 - Signing: legacy `.sig` tag, no Rekor upload (`--tlog-upload=false`); `policy.json` verifies by key only. The private key is the repo secret `SIGNING_SECRET`.

@@ -1,4 +1,4 @@
-# Terminal and editor fonts. `ujust jm-brew fonts`
+# Terminal and editor fonts. `ujust setup-fonts`
 cask "font-cascadia-code"
 cask "font-fira-code-nerd-font"
 cask "font-hack-nerd-font"

@@ -1,4 +1,4 @@
-# Development: Kubernetes, cloud and AI coding agents. `ujust jm-brew dev`
+# Development: Kubernetes, cloud and AI coding agents. `ujust setup-dev-tools`
 brew "doctl"
 brew "helm"
 brew "k9s"
