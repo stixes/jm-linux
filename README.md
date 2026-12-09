@@ -10,6 +10,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 - **Wired NIC as `eth0`**: a stable name for docks and onboard ports; wifi is untouched.
 - **ujust recipes** (`ujust --list`, group `jm-linux`): `setup-base-tools`, `setup-dev-tools` and `setup-fonts` install the Homebrew bundles; `install-claude-desktop` / `remove-claude-desktop` manage Claude Desktop in an Ubuntu distrobox.
 - **Flatpaks** preinstalled on first boot: Firefox, Slack.
+- **Bluefin's upstream-switching tools removed**: `rebase-helper`, `toggle-devmode`, `changelogs` and `install-system-flatpaks` act on the upstream Bluefin image; `image-info.json` names jm-linux for the login message and fastfetch.
 - **libvirt** enabled for virt-manager on fresh installs (systemd preset).
 
 ## Builds and updates

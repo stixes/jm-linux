@@ -33,4 +33,3 @@ vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 Delete each item once resolved.
 
 - libvirtd is disabled on the laptop (the preset reaches fresh installs only); enable with `sudo systemctl enable --now libvirtd.socket` if needed.
-- `/usr/share/ublue-os/image-info.json` still describes upstream bluefin-dx.
