@@ -10,7 +10,8 @@ build/NN-*.sh          # build steps, run in order by build/main.sh
 files/                 # overlaid on /: systemd units and drop-ins, tmpfiles, link file, preset, image trust
 brew/ flatpak/ ujust/  # installed by build/10-user-extras.sh
 vm/disk.toml           # bootc-image-builder config for `just vm-disk`
-.github/dependabot.yml       # weekly GitHub Actions pin updates
+.github/dependabot.yml       # weekly grouped GitHub Actions pin updates, 7-day cooldown
+.github/workflows/dependabot-automerge.yml  # auto-merges Dependabot patch/minor PRs once `build` passes
 .github/workflows/build.yml  # PR: lint + build. main push + Saturday cron: build, push, sign, verify, SBOM, attest, scan
 ```
 
@@ -23,6 +24,7 @@ vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 - One tag, `latest`. Repo and package are public; pulls need no credential.
 - Signing: legacy `.sig` tag, no Rekor upload (`--tlog-upload=false`); `policy.json` verifies by key only. The private key is the repo secret `SIGNING_SECRET`.
 - Check with `just lint` and `just fmt-check`.
+- Changes land on `main` directly (admin bypass of the `build` ruleset). Others contribute through fork PRs only, merged by hand; nobody else gets write access, since branch workflows can read `SIGNING_SECRET`.
 - Commit as `Jesper Mathiassen <1520848+stixes@users.noreply.github.com>`, set in repo-local git config. Confirm `git config user.email` shows it before every commit (fresh clone: set it first).
 - GitHub operations run as `stixes`: `GH_TOKEN=$(gh auth token -u stixes) gh ...`; git push uses the repo-local credential helper.
 
