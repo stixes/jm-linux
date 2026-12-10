@@ -51,7 +51,7 @@ verify:
 lint:
     shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh
 
-# Check dinokeeper in the local build (no model); its behaviour evals run from the dinokeeper repo
+# Check dinokeeper's bootstrap in the local build (recipes, install service)
 test-dinokeeper:
     tests/dinokeeper.sh {{ image }}
 

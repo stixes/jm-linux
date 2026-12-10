@@ -1,13 +1,12 @@
 #!/usr/bin/bash
-# Runs dinokeeper's in-image selftest (no model) in IMAGE, with the host's Homebrew opencode mounted.
+# Checks dinokeeper's bootstrap in IMAGE: its recipes in ujust and its install service enabled.
 set -euo pipefail
 
 image="${1:?usage: tests/dinokeeper.sh IMAGE}"
-brew_prefix=/home/linuxbrew/.linuxbrew
-if [[ ! -x "${brew_prefix}/bin/opencode" ]]; then
-    echo "opencode not found; brew install opencode" >&2
-    exit 1
-fi
-# The image links /home to var/home; the mount targets the real path.
-podman run --rm --security-opt label=disable -v "${brew_prefix}:/var/home/linuxbrew/.linuxbrew:ro" \
-    "${image}" /usr/libexec/dinokeeper/selftest
+podman run --rm "${image}" bash -euo pipefail -c '
+    recipes="$(just --justfile /usr/share/ublue-os/just/00-entry.just --summary | tr " " "\n")"
+    for recipe in install-dinokeeper update-dinokeeper remove-dinokeeper; do
+        grep -qx "${recipe}" <<< "${recipes}" || { echo "FAIL: ujust lacks ${recipe}" >&2; exit 1; }
+    done
+    systemctl is-enabled -q dinokeeper-install.service || { echo "FAIL: dinokeeper-install.service not enabled" >&2; exit 1; }
+    echo "dinokeeper bootstrap ok"'

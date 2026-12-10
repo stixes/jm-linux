@@ -60,10 +60,7 @@ jobs:
             -t "jm-linux:${TAG}" .
 
       - name: Test dinokeeper
-        run: |
-          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          brew install opencode
-          tests/dinokeeper.sh "jm-linux:${TAG}"
+        run: tests/dinokeeper.sh "jm-linux:${TAG}"
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'

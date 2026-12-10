@@ -1,7 +1,7 @@
 # vim: set ft=make :
 # jm-linux recipes, imported by ujust as 60-custom.just.
 
-import "/usr/share/dinokeeper/dinokeeper.just"
+import "/usr/share/dinokeeper/sysext.just"
 
 brew_dir := "/usr/share/jm-linux/brew"
 

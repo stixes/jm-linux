@@ -6,13 +6,14 @@ COPY brew /brew
 COPY flatpak /flatpak
 COPY ujust /ujust
 
-# dinokeeper, the sysadmin agent layer behind `ujust invoke-dinokeeper` (github.com/stixes/dinokeeper).
-FROM ghcr.io/stixes/dinokeeper:latest@sha256:0fdf416c55349e0efbca87142e783b3a0109b823f67e76214351644f673514e4 AS dinokeeper
+# dinokeeper's bootstrap: installs the sysadmin agent as a system extension (github.com/stixes/dinokeeper).
+FROM ghcr.io/stixes/dinokeeper:latest@sha256:04fcb36f71e366f1c5405a20ddeba8f3447ac9a7d55f4a42ae038d2728f196f8 AS dinokeeper
 
 FROM ghcr.io/ublue-os/bluefin-dx:stable
 
-# Before the build steps: ujust/jm-linux.just imports its recipe, and 10-user-extras.sh checks names.
-COPY --from=dinokeeper /system_files /
+# Before the build steps: ujust/jm-linux.just imports its recipes, 10-user-extras.sh checks names,
+# 60-dinokeeper.sh enables its install service.
+COPY --from=dinokeeper /bootstrap /
 
 RUN --mount=type=bind,from=src,target=/src \
     --mount=type=cache,dst=/var/cache,sharing=locked \
