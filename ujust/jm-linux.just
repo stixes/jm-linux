@@ -33,8 +33,11 @@ install-claude-desktop:
     # Anthropic's apt signing key, accepted only with this fingerprint.
     fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
     keyring=/usr/share/keyrings/claude-desktop.asc
-    sudo apt-get update -qq && sudo apt-get install -y -qq curl gnupg
+    # --error-on=any: a repository that fails to update stops the recipe instead of a stale index.
+    sudo apt-get update -qq --error-on=any
+    sudo apt-get install -y -qq curl gnupg
     key="$(mktemp)"
+    trap 'rm -f "${key}"' EXIT
     curl -fsSL -o "${key}" https://downloads.claude.ai/claude-desktop/key.asc
     # Primary-key fingerprints only; subkeys follow their primary as further fpr lines.
     primaries="$(gpg --show-keys --with-colons "${key}" |
@@ -46,7 +49,7 @@ install-claude-desktop:
     sudo install -m 0644 "${key}" "${keyring}"
     echo "deb [signed-by=${keyring}] https://downloads.claude.ai/claude-desktop/apt/stable stable main" |
         sudo tee /etc/apt/sources.list.d/claude-desktop.list > /dev/null
-    sudo apt-get update -qq
+    sudo apt-get update -qq --error-on=any
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y claude-desktop
     distrobox-export --app claude-desktop --export-label none
     SETUP

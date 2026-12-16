@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# Points /var/opt/brave.com at the image's Brave Origin tree. tmpfiles' L only creates the link
+# when nothing is there; this also migrates what an earlier install left behind:
+#   - a symlink elsewhere is replaced (a link holds no data);
+#   - a real directory is kept, renamed to brave.com.pre-jm-linux.<time>, and reported.
+set -euo pipefail
+
+target=/usr/lib/opt/brave.com
+link=/var/opt/brave.com
+
+mkdir -p /var/opt
+if [[ -L "${link}" ]]; then
+    [[ "$(readlink "${link}")" == "${target}" ]] && exit 0
+    echo "Replacing ${link} -> $(readlink "${link}") with a link to ${target}"
+    rm "${link}"
+elif [[ -e "${link}" ]]; then
+    backup="${link}.pre-jm-linux.$(date +%Y%m%dT%H%M%S)"
+    echo "Moving the existing ${link} aside to ${backup}; remove it once nothing there is needed"
+    mv "${link}" "${backup}"
+fi
+ln -s "${target}" "${link}"

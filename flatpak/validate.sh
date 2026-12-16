@@ -1,6 +1,7 @@
 #!/usr/bin/bash
-# Checks flatpak/*.preinstall: every line is a shape GKeyFile accepts (one bad line makes
-# flatpak drop the whole file) and every app exists on Flathub at its Branch.
+# Checks flatpak/*.preinstall: each file loads with GLib's GKeyFile, as flatpak loads it (a file
+# that fails to parse is dropped whole), holds at least one [Flatpak Preinstall <app>] group, and
+# every app exists on Flathub at its Branch. Needs python3 with GObject introspection (python3-gi).
 set -euo pipefail
 cd "$(dirname "$0")"
 FLATPAK_USER_DIR="$(mktemp -d)"
@@ -8,11 +9,39 @@ export FLATPAK_USER_DIR
 trap 'rm -rf "${FLATPAK_USER_DIR}"' EXIT
 flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
+# Prints "<app> <branch>" per preinstall group ("-" for a missing Branch=), or fails on a file
+# GKeyFile rejects or one without preinstall groups.
+apps() {
+    python3 -I - "$1" << 'PY'
+import sys
+import gi
+gi.require_version("GLib", "2.0")
+from gi.repository import GLib
+
+path = sys.argv[1]
+kf = GLib.KeyFile()
+try:
+    kf.load_from_file(path, GLib.KeyFileFlags.NONE)
+except GLib.Error as e:
+    sys.exit(f"FAIL {path}: GKeyFile rejects it: {e.message}")
+prefix = "Flatpak Preinstall "
+groups = [g for g in kf.get_groups()[0] if g.startswith(prefix)]
+if not groups:
+    sys.exit(f"FAIL {path}: no [{prefix}<app>] group")
+for g in groups:
+    try:
+        branch = kf.get_string(g, "Branch")
+    except GLib.Error:
+        branch = "-"
+    print(g[len(prefix):], branch or "-")
+PY
+}
+
 fail=0
 for f in *.preinstall; do
-    if bad="$(grep -nvE '^(#.*|\[Flatpak Preinstall [A-Za-z0-9._-]+\]|[A-Za-z]+=.+)?$' "${f}")"; then
-        printf 'FAIL %s: not a comment, header or key=value:\n%s\n' "${f}" "${bad}" >&2
+    if ! list="$(apps "${f}")"; then
         fail=1
+        continue
     fi
     while read -r app branch; do
         if [[ "${branch}" == - ]]; then
@@ -24,7 +53,6 @@ for f in *.preinstall; do
             echo "FAIL ${f}: ${app}//${branch} not on Flathub" >&2
             fail=1
         fi
-    done < <(awk '/^\[Flatpak Preinstall /{if (app) print app, br; app = substr($3, 1, length($3) - 1); br = "-"}
-                  /^Branch=/{br = substr($0, 8)} END{if (app) print app, br}' "${f}")
+    done <<< "${list}"
 done
 exit "${fail}"

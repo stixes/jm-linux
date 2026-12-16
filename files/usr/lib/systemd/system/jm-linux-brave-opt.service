@@ -1,0 +1,13 @@
+# Migrates /var/opt/brave.com to the image's tree on installs that had Brave there before
+# (files/usr/libexec/jm-linux/brave-opt-link); a no-op once the link is right.
+[Unit]
+Description=Link /var/opt/brave.com to the image's Brave Origin
+After=systemd-tmpfiles-setup.service local-fs.target
+ConditionPathExists=/usr/lib/opt/brave.com
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/jm-linux/brave-opt-link
+
+[Install]
+WantedBy=multi-user.target

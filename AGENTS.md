@@ -5,15 +5,16 @@
 ## Layout
 
 ```
-Containerfile          # src stage (build/ brew/ flatpak/ ujust/), dinokeeper bootstrap -> build/main.sh -> COPY files/ / -> bootc container lint
+Containerfile          # src stage (build/ brew/ flatpak/ ujust/), dinokeeper bootstrap -> COPY files/ / -> build/main.sh -> bootc container lint
 build/NN-*.sh          # build steps, run in order by build/main.sh
-files/                 # overlaid on /: systemd units and drop-ins, tmpfiles, link file, image trust, dinokeeper host.md
+files/                 # overlaid on / before the build steps: systemd units and drop-ins, tmpfiles, link file, image trust, scripts in /usr/libexec/jm-linux, dinokeeper host.md
 brew/ flatpak/ ujust/  # installed by build/10-user-extras.sh
-tests/dinokeeper.sh    # dinokeeper's bootstrap in a build: recipes, install service (`just test-dinokeeper`, CI)
+ci/base-trust/         # CI's policy for the base: bluefin-dx only with Universal Blue's signature
+tests/dinokeeper.sh    # dinokeeper's bootstrap in a build: recipes, service, install/remove, signature refusal (`just test-dinokeeper`, CI)
 vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 .github/dependabot.yml       # weekly grouped GitHub Actions pins + Containerfile images, 7-day cooldown
 .github/workflows/dependabot-automerge.yml  # auto-merges Dependabot patch/minor Actions PRs once `build` passes
-.github/workflows/build.yml  # PR: lint + build. main push + Saturday cron: build, push, sign, verify, SBOM, attest, scan
+.github/workflows/build.yml  # PR: lint + build + test. main: build (push by digest, SBOM) -> sign (`release` env) -> publish (attest, move latest) -> scan
 ```
 
 ## Rules
@@ -22,8 +23,10 @@ vm/disk.toml           # bootc-image-builder config for `just vm-disk`
 - `supported` in `build/00-fedora-release.sh` is the Fedora release the steps are written for; raising it is a deliberate upgrade.
 - ujust recipes follow Bluefin's verb-noun names (`install-`, `setup-`, `remove-`) in group `jm-linux`; `build/10-user-extras.sh` fails on a name Bluefin already defines.
 - Services the image needs are enabled in `build/` with `systemctl enable`, so existing installs pick them up through `/etc`; a preset in `files/` would reach fresh installs only.
-- One tag, `latest`. Repo and package are public; pulls need no credential.
-- Signing: legacy `.sig` tag, no Rekor upload (`--tlog-upload=false`); `policy.json` verifies by key only. The private key is the repo secret `SIGNING_SECRET`.
+- One tag, `latest`. Repo and package are public; pulls need no credential. CI pushes by digest and moves `latest` last, after signing and both attestations; only `main` publishes, one run at a time.
+- Signing: legacy `.sig` tag, no Rekor upload (`--tlog-upload=false`); `policy.json` verifies by key only. The private key is the secret `SIGNING_SECRET` of the `release` environment (deployment branches: `main` only), read only by the `sign` job, which runs none of the build's code.
+- Build inputs are authenticated before CI signs the result: the base by digest under `ci/base-trust`, Brave's repo key by its pinned fingerprints in `build/20-brave-origin.sh`. A key rotation fails the build until reviewed.
+- A host switching from Bluefin needs `just trust-published` first (README); keep it in step with `build/40-image-trust.sh`.
 - Check with `just lint`, `just fmt-check`, `just validate-brewfiles`, `just validate-flatpaks` and, after `just build`, `just test-dinokeeper`.
 - dinokeeper (the sysadmin agent) lives in its own repo, github.com/stixes/dinokeeper. The image ships its bootstrap (digest-pinned, Dependabot bumps it), and `dinokeeper-install.service` installs the agent at boot as a signed system extension in `/var/lib/extensions/dinokeeper`; it updates with `ujust update-dinokeeper`, independent of the image. jm-linux owns only `files/usr/share/dinokeeper/host.md` (facts about this image), the import in `ujust/jm-linux.just` and `build/60-dinokeeper.sh`. Its behaviour evals run from the dinokeeper repo.
 - Changes land on `main` directly (admin bypass of the `build` ruleset). Others contribute through fork PRs only, merged by hand; nobody else gets write access, since branch workflows can read `SIGNING_SECRET`.
