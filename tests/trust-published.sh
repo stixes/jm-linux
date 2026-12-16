@@ -3,7 +3,8 @@
 # throwaway container without network, with just the files it needs mounted read-only:
 #   jm-linux as built (no change), Bluefin without jm-linux's key (adds key, lookup and entry),
 #   a second run (no change), a stale key in /etc, a missing signature lookup, and a tag entry
-#   that overrides the repository's, or an empty or invalid policy (refused, the policy left as it was).
+#   that overrides the repository's, an empty, invalid or duplicate-key policy, a default bootc
+#   refuses, or another registries.d file for the repository (all refused, nothing changed).
 # The scenarios are scripts for the container; they expand there, not here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -77,5 +78,30 @@ run "empty or invalid policy: refused, left as it was" '
         if out="$(trust 2>&1)"; then fail "accepted the policy: ${bad:0:60}"; fi
         grep -q "empty or not a containers policy" <<< "${out}" || fail "refusal does not say why: ${out}"
         [[ "$(cat "${policy}")" == "${bad}" ]] || fail "changed the refused policy: ${bad:0:60}"
+    done
+    echo "ok"'
+
+run "duplicate keys in the policy: refused, left as it was" '
+    # Two "docker" objects: a JSON parser that keeps the last would drop the first one'"'"'s restriction.
+    printf "%s" "{\"default\": [{\"type\": \"reject\"}], \"transports\": {\"docker\": {\"ghcr.io/example\": [{\"type\": \"reject\"}]}, \"docker\": {}}}" > "${policy}"
+    before="$(cat "${policy}")"
+    if out="$(trust 2>&1)"; then fail "accepted duplicate keys"; fi
+    grep -q "duplicate keys" <<< "${out}" || fail "refusal does not say why: ${out}"
+    [[ "$(cat "${policy}")" == "${before}" ]] || fail "changed the refused policy"
+    echo "ok"'
+
+run "default accepting anything: refused (bootc would refuse the switch)" '
+    jq ".default = [{\"type\": \"insecureAcceptAnything\"}]" "${policy}" > /tmp/p && cp /tmp/p "${policy}"
+    before="$(cat "${policy}")"
+    if out="$(trust 2>&1)"; then fail "accepted an insecureAcceptAnything default"; fi
+    grep -q "accepts any image by default" <<< "${out}" || fail "refusal does not say why: ${out}"
+    [[ "$(cat "${policy}")" == "${before}" ]] || fail "changed the refused policy"
+    echo "ok"'
+
+run "another registries.d file for the repository or a tag of it: refused" '
+    for scope in ghcr.io/stixes/jm-linux ghcr.io/stixes/jm-linux:latest; do
+        printf "docker:\n  %s:\n    use-sigstore-attachments: true\n" "${scope}" > /etc/containers/registries.d/other.yaml
+        if out="$(trust 2>&1)"; then fail "accepted a second lookup for ${scope}"; fi
+        grep -q "other.yaml also configures ${scope}" <<< "${out}" || fail "refusal does not name the file: ${out}"
     done
     echo "ok"'

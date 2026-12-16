@@ -25,7 +25,7 @@ bootc checks the switch against the policy of the system that is running, and Bl
 just deploy-published   # runs `just trust-published` first, then the switch below
 ```
 
-`just trust-published` installs `jm-linux.pub` and the signature lookup under `/etc` and sets one `ghcr.io/stixes/jm-linux` entry in `/etc/containers/policy.json`, keeping every other entry. It replaces a stale key or lookup, and stops if a tag- or digest-specific entry would override the repository's. The switch itself is:
+`just trust-published` installs `jm-linux.pub` and the signature lookup under `/etc` and sets one `ghcr.io/stixes/jm-linux` entry in `/etc/containers/policy.json`, keeping every other entry. It replaces a stale key or lookup. It stops without changing anything when the host's policy is unusable (empty, malformed, duplicate keys, or a default that accepts any image, which bootc refuses), or when a tag- or digest-specific entry or another `registries.d` file would override or conflict with jm-linux's. The switch itself is:
 
 ```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/stixes/jm-linux:latest

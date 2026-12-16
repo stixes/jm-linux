@@ -44,21 +44,59 @@ trust-published:
     key=/etc/pki/containers/jm-linux.pub
     if cmp -s "${image_key}" "${src_key}"; then key="${image_key}"; fi
 
-    # Exactly one policy object with a non-empty default (jq alone would accept an empty file or
-    # several documents); anything else is refused before any change.
-    if ! jq -se 'length == 1 and (.[0] | type == "object" and (.default | type == "array" and length > 0)
-        and all(.default[]; type == "object" and (.type | type == "string")))' "${policy}" > /dev/null 2>&1; then
-        printf '%s is empty or not a containers policy. Restore it (on bootc: sudo cp /usr/etc/containers/policy.json %s), then run this again.\n' \
-            "${policy}" "${policy}" >&2
-        exit 1
-    fi
-    overrides="$(jq -r --arg repo "${repo}" \
-        '.transports.docker // {} | keys[] | select(startswith($repo + ":") or startswith($repo + "@"))' "${policy}")"
-    if [[ -n "${overrides}" ]]; then
-        printf '%s has entries that override the one for %s:\n%s\nRemove them, then run this again.\n' \
-            "${policy}" "${repo}" "${overrides}" >&2
-        exit 1
-    fi
+    # The host's configuration must be one bootc can use and this recipe can change without losing
+    # anything; otherwise it stops before any change and says why. Python, not jq: jq silently
+    # merges duplicate keys, which containers-policy.json(5) rejects.
+    python3 -I - "${policy}" "${repo}" "$(basename "${lookup}")" << 'PY'
+    import glob, json, os, sys
+    import yaml
+
+    policy, repo, ours = sys.argv[1:]
+    restore = f"Restore it (on bootc: sudo cp /usr/etc/containers/policy.json {policy}), then run this again."
+
+
+    def unique(pairs):
+        keys = [k for k, _ in pairs]
+        dups = sorted(set(k for k in keys if keys.count(k) > 1))
+        if dups:
+            raise ValueError(f"duplicate keys {dups}")
+        return dict(pairs)
+
+
+    try:
+        with open(policy) as f:
+            p = json.load(f, object_pairs_hook=unique)
+    except (OSError, ValueError) as e:
+        sys.exit(f"{policy} is empty or not a containers policy ({e}). {restore}")
+    default = p.get("default") if isinstance(p, dict) else None
+    if not (isinstance(default, list) and default
+            and all(isinstance(r, dict) and isinstance(r.get("type"), str) for r in default)):
+        sys.exit(f"{policy} is empty or not a containers policy (no usable default). {restore}")
+    if any(r["type"] == "insecureAcceptAnything" for r in default):
+        sys.exit(f"{policy} accepts any image by default, which bootc refuses when it enforces "
+                 f"signatures. Set its default to reject, or {restore[0].lower()}{restore[1:]}")
+
+
+    def overrides(scopes):
+        return sorted(s for s in scopes if s.startswith((repo + ":", repo + "@")))
+
+
+    found = overrides(((p.get("transports") or {}).get("docker") or {}).keys())
+    if found:
+        sys.exit(f"{policy} has entries that override the one for {repo}: {', '.join(found)}. "
+                 "Remove them, then run this again.")
+    # registries.d: no other file may configure this repository (or a tag or digest of it).
+    for path in sorted(glob.glob("/etc/containers/registries.d/*.yaml")
+                       + glob.glob("/etc/containers/registries.d/*.yml")):
+        if os.path.basename(path) == ours:
+            continue
+        with open(path) as f:
+            docker = (yaml.safe_load(f) or {}).get("docker") or {}
+        found = [s for s in docker if s == repo] + overrides(docker)
+        if found:
+            sys.exit(f"{path} also configures {', '.join(found)}, which {ours} sets. "
+                     "Remove it there, then run this again.")
+    PY
 
     changed=0
     if [[ "${key}" != "${image_key}" ]] && ! cmp -s "${key}" "${src_key}"; then
