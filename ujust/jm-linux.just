@@ -77,14 +77,15 @@ install-claude-desktop: _claude-desktop-check
     set -euo pipefail
     box=claude-desktop
     home="${HOME}/.local/distrobox-home/${box}"
-    # _claude-desktop-check passed: an existing container is this box.
+    # _claude-desktop-check passed: an existing container is this box, and an existing home without
+    # one is marked. The marker says the home is this podman box's; it goes in before distrobox
+    # create, which makes the home first, so a failed create leaves a home the retry accepts.
+    mkdir -p "${home}"
+    touch "${home}/.jm-linux-claude-desktop"
     if ! podman container exists "${box}"; then
         distrobox create --yes --no-entry \
             --name "${box}" --image quay.io/toolbx/ubuntu-toolbox:24.04 --home "${home}"
     fi
-    # Marks the home as this podman box's, so the recipes can tell it from another engine's.
-    mkdir -p "${home}"
-    touch "${home}/.jm-linux-claude-desktop"
     distrobox enter "${box}" -- bash -euo pipefail -s <<'SETUP'
     # Anthropic's apt signing key, accepted only with this fingerprint.
     fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
