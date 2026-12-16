@@ -20,14 +20,17 @@ setup-dev-tools:
 setup-fonts:
     brew bundle --file {{ brew_dir }}/fonts.Brewfile
 
-# Stops unless distrobox uses podman (Bluefin's default), which the Claude Desktop recipes check,
-# remove and clean up with; its exported launchers then reach the box the same way.
-_distrobox-uses-podman:
+# Stops the Claude Desktop recipes unless they can tell the claude-desktop box and its home are
+# theirs: distrobox set to podman (Bluefin's default) in its configuration, which the launchers it
+# exports use too; any existing claude-desktop container a distrobox with that home; and a home
+# without a container only if it carries the marker install-claude-desktop writes.
+_claude-desktop-check:
     #!/usr/bin/bash
     set -euo pipefail
-    # distrobox's own lookup: these config files in order, then DBX_CONTAINER_MANAGER; autodetect
-    # takes podman whenever it is installed.
-    manager="$(
+    box=claude-desktop
+    home="${HOME}/.local/distrobox-home/${box}"
+    # distrobox's configuration files, in its order; launchers run without this shell's environment.
+    configured="$(
         container_manager=autodetect
         for f in /usr/share/distrobox/distrobox.conf /usr/share/defaults/distrobox/distrobox.conf \
             /usr/etc/distrobox/distrobox.conf /usr/local/share/distrobox/distrobox.conf \
@@ -36,29 +39,52 @@ _distrobox-uses-podman:
             # shellcheck source=/dev/null
             if [[ -r "${f}" ]]; then . "${f}"; fi
         done
-        echo "${DBX_CONTAINER_MANAGER:-${container_manager}}"
+        echo "${container_manager}"
     )"
-    if [[ "${manager}" != podman && "${manager}" != autodetect ]] || ! command -v podman > /dev/null; then
-        echo "distrobox uses ${manager}; the Claude Desktop recipes need it to use podman (Bluefin's default)." >&2
-        exit 1
-    fi
-
-# Install or upgrade Claude Desktop in an Ubuntu distrobox with its own home
-[group('jm-linux')]
-install-claude-desktop: _distrobox-uses-podman
-    #!/usr/bin/bash
-    set -euo pipefail
-    box=claude-desktop
-    # podman container exists: 0 exists, 1 absent, anything else is podman failing (stop there).
+    for manager in "${configured}" "${DBX_CONTAINER_MANAGER:-podman}"; do
+        # autodetect picks podman whenever it is installed.
+        if [[ "${manager}" != podman && "${manager}" != autodetect ]] || ! command -v podman > /dev/null; then
+            echo "distrobox uses ${manager}; the Claude Desktop recipes need it to use podman (Bluefin's default)." >&2
+            exit 1
+        fi
+    done
+    # podman container exists: 0 exists, 1 absent, anything else is podman failing.
     status=0
     podman container exists "${box}" || status=$?
     case "${status}" in
-        0) ;;
-        1) distrobox create --yes --no-entry \
-            --name "${box}" --image quay.io/toolbx/ubuntu-toolbox:24.04 \
-            --home "${HOME}/.local/distrobox-home/${box}" ;;
+        0)
+            labels="$(podman container inspect --format '{{{{index .Config.Labels "manager"}}' "${box}")"
+            mounts="$(podman container inspect --format '{{{{range .Mounts}}{{{{.Source}}{{{{"\n"}}{{{{end}}' "${box}")"
+            if [[ "${labels}" != distrobox ]] || ! grep -qxF "${home}" <<< "${mounts}"; then
+                echo "The podman container ${box} is not a distrobox with ${home}; not touching it." >&2
+                exit 1
+            fi
+            ;;
+        1)
+            if [[ -e "${home}" && ! -e "${home}/.jm-linux-claude-desktop" ]]; then
+                echo "${home} exists without a ${box} podman container or install-claude-desktop's marker:" \
+                    "it may belong to a box in another engine. Move or remove it yourself, then run this again." >&2
+                exit 1
+            fi
+            ;;
         *) echo "podman cannot check for the ${box} container (exit ${status})" >&2; exit "${status}" ;;
     esac
+
+# Install or upgrade Claude Desktop in an Ubuntu distrobox with its own home
+[group('jm-linux')]
+install-claude-desktop: _claude-desktop-check
+    #!/usr/bin/bash
+    set -euo pipefail
+    box=claude-desktop
+    home="${HOME}/.local/distrobox-home/${box}"
+    # _claude-desktop-check passed: an existing container is this box.
+    if ! podman container exists "${box}"; then
+        distrobox create --yes --no-entry \
+            --name "${box}" --image quay.io/toolbx/ubuntu-toolbox:24.04 --home "${home}"
+    fi
+    # Marks the home as this podman box's, so the recipes can tell it from another engine's.
+    mkdir -p "${home}"
+    touch "${home}/.jm-linux-claude-desktop"
     distrobox enter "${box}" -- bash -euo pipefail -s <<'SETUP'
     # Anthropic's apt signing key, accepted only with this fingerprint.
     fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
@@ -112,7 +138,7 @@ install-claude-desktop: _distrobox-uses-podman
 
 # Remove Claude Desktop, its distrobox and its home (sign-in and app data)
 [group('jm-linux')]
-remove-claude-desktop: _distrobox-uses-podman
+remove-claude-desktop: _claude-desktop-check
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
