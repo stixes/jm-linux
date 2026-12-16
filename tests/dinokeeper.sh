@@ -1,10 +1,13 @@
 #!/usr/bin/bash
 # Checks dinokeeper's bootstrap in IMAGE: its recipes in ujust, its install service enabled and
-# runnable, and the install itself, as the boot service runs it, in throwaway containers:
-#   - installs the signed extension, is a no-op when current, and remove leaves the opt-out marker;
-#   - refuses the image when the trust key is not dinokeeper's.
-# systemd-sysext is stubbed (no systemd in a container); the agent's behaviour is tested in the
-# dinokeeper repo. Needs network access to ghcr.io/stixes/dinokeeper.
+# runnable, and the install itself, running the service's own ExecStart, in throwaway containers:
+#   - installs the signed extension with release metadata this OS accepts, is a no-op when
+#     current, and remove leaves the opt-out marker the service honours;
+#   - with a copy of the trust files it installs, and with another key in that copy it refuses
+#     the image on its signature (not on some other error).
+# systemd-sysext is stubbed (no systemd in a container), so activation by systemd and reboots are
+# not covered here; the agent's behaviour is tested in the dinokeeper repo. Needs network access
+# to ghcr.io/stixes/dinokeeper.
 set -euo pipefail
 
 image="${1:?usage: tests/dinokeeper.sh IMAGE}"
@@ -15,7 +18,10 @@ stub='stub="$(mktemp -d)"
 printf "#!/bin/sh\necho \"(stub) systemd-sysext \$*\"\n" > "${stub}/systemd-sysext"
 chmod +x "${stub}/systemd-sysext"
 export PATH="${stub}:${PATH}"
-fail() { echo "FAIL: $*" >&2; exit 1; }'
+fail() { echo "FAIL: $*" >&2; exit 1; }
+unit=/usr/lib/systemd/system/dinokeeper-install.service
+# The command the service runs, word-split as systemd does for these plain words.
+read -r -a install_cmd <<< "$(sed -n "s/^ExecStart=//p" "${unit}")"'
 
 echo "--- bootstrap"
 podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
@@ -23,10 +29,10 @@ podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
     for recipe in install-dinokeeper update-dinokeeper remove-dinokeeper; do
         grep -qx "${recipe}" <<< "${recipes}" || fail "ujust lacks ${recipe}"
     done
-    unit=/usr/lib/systemd/system/dinokeeper-install.service
     systemctl is-enabled -q dinokeeper-install.service || fail "dinokeeper-install.service not enabled"
-    exec="$(sed -n "s/^ExecStart=\([^ ]*\).*/\1/p" "${unit}")"
-    [[ -x "${exec}" ]] || fail "ExecStart ${exec:-?} is not an executable in the image"
+    [[ "${install_cmd[*]}" == "/usr/libexec/dinokeeper/sysext install" ]] ||
+        fail "ExecStart is \"${install_cmd[*]}\"; review this test against the new bootstrap"
+    [[ -x "${install_cmd[0]}" ]] || fail "ExecStart ${install_cmd[0]} is not an executable in the image"
     grep -qx "ConditionPathExists=!/etc/dinokeeper/disabled" "${unit}" || fail "${unit} ignores the opt-out marker"
     for f in policy.json dinokeeper.pub registries.d/dinokeeper.yaml; do
         [[ -s "/usr/share/dinokeeper/trust/${f}" ]] || fail "trust file ${f} missing"
@@ -38,26 +44,35 @@ podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
 
 echo "--- install, update check, remove"
 podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
-    sysext=/usr/libexec/dinokeeper/sysext
     ext=/var/lib/extensions/dinokeeper
-    "${sysext}" install
+    "${install_cmd[@]}"
     [[ -x "${ext}/usr/bin/dinokeeper" ]] || fail "no dinokeeper binary in ${ext}"
-    grep -q "^IMAGE_VERSION=sha256:" "${ext}/usr/lib/extension-release.d/extension-release.dinokeeper" ||
-        fail "extension-release lacks the image digest"
-    "${sysext}" install | grep -q "up to date" || fail "a second install did not see itself up to date"
-    "${sysext}" remove
+    release="${ext}/usr/lib/extension-release.d/extension-release.dinokeeper"
+    grep -q "^IMAGE_VERSION=sha256:" "${release}" || fail "extension-release lacks the image digest"
+    # systemd-sysext merges an extension only if its ID is _any or the OS ID, and its architecture is ours.
+    id="$(sed -n "s/^ID=//p" "${release}")"
+    os_id="$(. /usr/lib/os-release && echo "${ID}")"
+    [[ "${id}" == _any || "${id}" == "${os_id}" ]] || fail "extension ID=${id} does not match this OS (${os_id})"
+    arch="$(sed -n "s/^ARCHITECTURE=//p" "${release}")"
+    [[ -z "${arch}" || "${arch}" == "$(uname -m | tr _ -)" ]] || fail "extension ARCHITECTURE=${arch} is not $(uname -m)"
+    "${install_cmd[@]}" | grep -q "up to date" || fail "a second install did not see itself up to date"
+    /usr/libexec/dinokeeper/sysext remove
     [[ ! -e "${ext}" ]] || fail "remove left ${ext}"
     [[ -e /etc/dinokeeper/disabled ]] || fail "remove left no /etc/dinokeeper/disabled marker"
     echo "ok   install, update check, remove"'
 
 echo "--- signature enforcement"
 podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
-    # The same trust files with another key (jm-linux'"'"'s) in place of dinokeeper.pub.
+    # The same copy of the trust files must install (so a refusal below is not about the copy) ...
     trust="$(mktemp -d)"
     cp -r /usr/share/dinokeeper/trust/. "${trust}/"
+    DINOKEEPER_TRUST="${trust}" "${install_cmd[@]}" > /dev/null || fail "an unmodified copy of the trust files did not install"
+    /usr/libexec/dinokeeper/sysext remove > /dev/null
+    # ... and with another key (jm-linux'"'"'s) in place of dinokeeper.pub it must refuse on the signature.
     cp /usr/lib/pki/containers/jm-linux.pub "${trust}/dinokeeper.pub"
-    if DINOKEEPER_TRUST="${trust}" /usr/libexec/dinokeeper/sysext install; then
+    if out="$(DINOKEEPER_TRUST="${trust}" "${install_cmd[@]}" 2>&1)"; then
         fail "installed an image its trust key did not sign"
     fi
+    grep -q "Source image rejected: .*signature" <<< "${out}" || fail "failed, but not on the signature: ${out}"
     [[ ! -e /var/lib/extensions/dinokeeper ]] || fail "a refused install left an extension behind"
-    echo "ok   refuses an image not signed by the trusted key"'
+    echo "ok   installs with its trust files, refuses an image not signed by the trusted key"'

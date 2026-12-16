@@ -22,13 +22,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Lint, build and test on every event; on main also push the image by digest only (no tag)
-  # and generate its SBOMs. Holds no signing key.
+  # Lint, build and test on every event; on main also write the image as an OCI layout and its
+  # SBOMs as artifacts. Read-only: no registry write, no signing key.
   build:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write          # digest-only push on main; fork PRs get a read-only token
     outputs:
       digest: ${{ steps.push.outputs.digest }}
       base: ${{ steps.base.outputs.ref }}
@@ -41,6 +40,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Lint
         run: shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh files/usr/libexec/jm-linux/*
@@ -66,7 +67,7 @@ jobs:
         run: |
           sudo install -D -m 0644 -t /etc/containers/registries.d ci/base-trust/registries.d/ublue-os.yaml
           sudo install -D -m 0644 ci/base-trust/ublue-os.pub /etc/pki/containers/ublue-os.pub
-          digest="$(skopeo inspect --format '{{.Digest}}' "docker://${BASE}")"
+          digest="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${BASE}")"
           ref="${BASE%:*}@${digest}"
           podman pull --signature-policy ci/base-trust/policy.json "${ref}"
           echo "ref=${ref}" >> "$GITHUB_OUTPUT"
@@ -85,6 +86,9 @@ jobs:
 
       - name: Test dinokeeper
         run: tests/dinokeeper.sh "jm-linux:${TAG}"
+
+      - name: Test trust-published
+        run: tests/trust-published.sh "jm-linux:${TAG}"
 
       - name: Install syft
         if: steps.mode.outputs.publish == 'true'
@@ -122,9 +126,41 @@ jobs:
             base.cdx.json
           if-no-files-found: error
 
-      - name: Log in to GHCR
+      - name: Export OCI layout
         if: steps.mode.outputs.publish == 'true'
-        # Writes ~/.docker/config.json, read by skopeo, podman and cosign alike.
+        # An OCI layout fixes the compressed manifest, so its digest is known before the upload.
+        id: push
+        run: |
+          podman push "jm-linux:${TAG}" "oci:${RUNNER_TEMP}/oci:jm-linux"
+          echo "digest=sha256:$(skopeo inspect --raw "oci:${RUNNER_TEMP}/oci:jm-linux" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload OCI layout
+        if: steps.mode.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci
+          path: ${{ runner.temp }}/oci
+          compression-level: 0   # the layers are compressed already
+          retention-days: 1
+          if-no-files-found: error
+
+  # Uploads the layout to the registry by digest only (no tag), on a runner that ran none of the
+  # build's code. The publish job moves latest to it once signed and attested.
+  push:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Download OCI layout
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oci
+          path: ${{ runner.temp }}/oci
+
+      - name: Log in to GHCR
+        # Writes ~/.docker/config.json, read by skopeo.
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -132,23 +168,21 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push by digest
-        if: steps.mode.outputs.publish == 'true'
-        # An OCI layout fixes the compressed manifest, so its digest is known before the upload;
-        # the registry gets it untagged. The publish job moves latest to it once signed and attested.
-        id: push
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          oci="${RUNNER_TEMP}/oci"
-          podman push "jm-linux:${TAG}" "oci:${oci}:jm-linux"
-          digest="sha256:$(skopeo inspect --raw "oci:${oci}:jm-linux" | sha256sum | cut -d' ' -f1)"
-          skopeo copy --preserve-digests "oci:${oci}:jm-linux" "docker://${IMAGE}@${digest}"
-          rm -rf "${oci}"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          oci="${RUNNER_TEMP}/oci:jm-linux"
+          actual="sha256:$(skopeo inspect --raw "oci:${oci}" | sha256sum | cut -d' ' -f1)"
+          if [[ "${actual}" != "${DIGEST}" ]]; then
+            echo "The downloaded layout is ${actual}, the build reported ${DIGEST}" >&2
+            exit 1
+          fi
+          skopeo copy --preserve-digests "oci:${oci}" "docker://${IMAGE}@${DIGEST}"
 
   # Signs the pushed digest on a fresh runner that ran none of the build's code or dependencies.
   # SIGNING_SECRET belongs in the `release` environment, whose deployment branches are main only.
   sign:
-    needs: build
-    if: needs.build.outputs.publish == 'true'
+    needs: [build, push]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -160,6 +194,7 @@ jobs:
         with:
           sparse-checkout: files/usr/lib/pki/containers/jm-linux.pub
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -196,7 +231,7 @@ jobs:
             "${IMAGE}@${DIGEST}" > /dev/null
 
   # Attests the signed digest, then moves latest to it: latest only ever names a digest that is
-  # signed and carries both attestations (`just verify`).
+  # signed and carries both attestations (`just verify`), and never moves back to an older build.
   publish:
     needs: [build, sign]
     runs-on: ubuntu-24.04
@@ -234,21 +269,31 @@ jobs:
           push-to-registry: true
 
       - name: Move latest to the signed digest
+        # A re-run of an older run (same SHA, its old digest) must not roll latest back: compare
+        # the build times CI labels every image with. Rolling back is a deliberate manual copy.
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
+          created() { skopeo inspect --no-tags --format '{{index .Labels "org.opencontainers.image.created"}}' "$1"; }
+          new="$(created "docker://${IMAGE}@${DIGEST}")"
+          [[ "${new}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { echo "No build time label on ${DIGEST}" >&2; exit 1; }
+          if current="$(created "docker://${IMAGE}:${TAG}" 2> /dev/null)" && [[ ! "${new}" > "${current}" ]]; then
+            echo "::warning::Not moving ${TAG}: it names a build from ${current}, this one is from ${new}"
+            exit 0
+          fi
           skopeo copy --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${TAG}"
-          now="$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:${TAG}")"
+          now="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${IMAGE}:${TAG}")"
           if [[ "${now}" != "${DIGEST}" ]]; then
             echo "${IMAGE}:${TAG} is ${now}, expected ${DIGEST}" >&2
             exit 1
           fi
 
-  # Vulnerability visibility only: findings and scanner trouble never fail the run, but the
-  # summary says when a scan did not produce results.
+  # Vulnerability visibility only: findings and scanner or artifact trouble never fail the run
+  # (continue-on-error on the job), but the summary says when a scan or its upload failed.
   scan:
     needs: [build, publish]
     runs-on: ubuntu-24.04
+    continue-on-error: true
     permissions:
       contents: read
       security-events: write   # SARIF upload to code scanning
@@ -258,6 +303,7 @@ jobs:
         with:
           sparse-checkout: build/00-fedora-release.sh
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Download SBOMs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -303,6 +349,7 @@ jobs:
           output-format: sarif
 
       - name: Upload scan results
+        id: upload
         if: steps.scan.outcome == 'success'
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -317,8 +364,9 @@ jobs:
           SARIF: ${{ steps.scan.outputs.sarif }}
           BASE_OK: ${{ steps.base-scan.outcome == 'success' }}
           SCAN_OK: ${{ steps.scan.outcome == 'success' }}
+          UPLOAD: ${{ steps.upload.outcome }}
         run: |
-          # Prints a count only when the scan ran and its report parses as a number.
+          # Prints a count only when the scan ran and its report has the expected shape.
           count() {
             local n
             if [[ "$1" == true ]] && n="$(jq -e "$2" "$3" 2> /dev/null)" && [[ "${n}" =~ ^[0-9]+$ ]]; then
@@ -327,11 +375,18 @@ jobs:
               echo "unavailable (scan failed)"
             fi
           }
-          added="$(count "${SCAN_OK}" '[.runs[].results[]] | length' "${SARIF}")"
-          inherited="$(count "${BASE_OK}" '.matches | length' "${BASE_JSON}")"
+          added="$(count "${SCAN_OK}" \
+            'if (.runs | type) == "array" and all(.runs[]; (.results | type) == "array")
+             then [.runs[].results[]] | length else error("not SARIF") end' "${SARIF}")"
+          inherited="$(count "${BASE_OK}" \
+            'if (.matches | type) == "array" then .matches | length else error("no matches array") end' "${BASE_JSON}")"
+          case "${UPLOAD}" in
+            success) upload="uploaded to code scanning" ;;
+            *) upload="**not uploaded** (${UPLOAD:-skipped}); the Security tab shows an earlier scan" ;;
+          esac
           {
             echo "### Vulnerabilities with a fix available"
-            echo "- Added by jm-linux (code scanning): ${added}"
+            echo "- Added by jm-linux: ${added}, ${upload}"
             echo "- Inherited from \`${BASE_REF}\`: ${inherited}"
             echo "- Bluefin's own SBOM and provenance: \`cosign tree ${BASE_REF}\`"
           } >> "$GITHUB_STEP_SUMMARY"

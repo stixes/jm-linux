@@ -3,8 +3,9 @@
 # Name= applies because no NamePolicy= is set; 10- sorts ahead of 99-default.link.
 # One name for whichever wired NIC is present, which is the usual laptop case: onboard or a dock.
 # With several present at once, the first one renamed takes eth0 and the others keep the kernel's
-# ethN, so which port is eth0 then depends on probe order. Match by MAC= in a lower-numbered
-# .link file in /etc/systemd/network to pin one NIC instead.
+# ethN, so which port is eth0 then depends on probe order. To pin eth0 to one NIC, give that NIC
+# PermanentMACAddress= under [Match] in a lower-numbered .link file in /etc/systemd/network, and
+# give the other wired NICs a .link file with a name outside ethN, so they cannot take eth0 first.
 [Match]
 Type=ether
 Path=pci-* usb-* platform-*

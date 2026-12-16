@@ -15,7 +15,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 
 ## Builds and updates
 
-GitHub Actions builds the image on pushes to `main` and every Saturday. It builds from one digest of `bluefin-dx:stable`, accepted only with Universal Blue's signature (`ci/base-trust`). The image is pushed by digest, signed with cosign in a separate job that alone holds the signing key, and given GitHub attestations (SLSA build provenance and a CycloneDX SBOM). Only then does `ghcr.io/stixes/jm-linux:latest` move to it, so `latest` always names a signed, attested image. A grype scan follows; the Security tab shows only findings jm-linux adds, while findings inherited from Bluefin are counted in the run summary, which also says when a scan failed. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
+GitHub Actions builds the image on pushes to `main` and every Saturday. It builds from one digest of `bluefin-dx:stable`, accepted only with Universal Blue's signature (`ci/base-trust`). The build job has no write access; a separate job pushes the image by digest, another signs it with cosign (it alone holds the signing key), and it gets GitHub attestations (SLSA build provenance and a CycloneDX SBOM). Only then does `ghcr.io/stixes/jm-linux:latest` move to it, and only forward: `latest` always names the newest signed, attested build. A grype scan follows; the Security tab shows only findings jm-linux adds, while findings inherited from Bluefin are counted in the run summary, which also says when a scan or its upload failed. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
 
 ### Switching a Bluefin machine to jm-linux
 
@@ -25,13 +25,13 @@ bootc checks the switch against the policy of the system that is running, and Bl
 just deploy-published   # runs `just trust-published` first, then the switch below
 ```
 
-`just trust-published` installs `jm-linux.pub` and the signature lookup under `/etc` and adds one `ghcr.io/stixes/jm-linux` entry to `/etc/containers/policy.json`, keeping every other entry. The switch itself is:
+`just trust-published` installs `jm-linux.pub` and the signature lookup under `/etc` and sets one `ghcr.io/stixes/jm-linux` entry in `/etc/containers/policy.json`, keeping every other entry. It replaces a stale key or lookup, and stops if a tag- or digest-specific entry would override the repository's. The switch itself is:
 
 ```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/stixes/jm-linux:latest
 ```
 
-bootc keeps a locally changed `/etc/containers/policy.json` across updates rather than taking the image's. If `bootc upgrade` ever stops requiring the signature (a policy edited by hand, or one from before jm-linux), run `just trust-published` again: it adds the entry only when it is missing.
+bootc keeps a locally changed `/etc/containers/policy.json` across updates rather than taking the image's. If `bootc upgrade` ever stops requiring the signature (a policy edited by hand, or one from before jm-linux), run `just trust-published` again: it changes only what differs from the expected state.
 
 ## Local work
 
@@ -43,6 +43,7 @@ just verify            # check the published image's signature and attestations
 just vm-disk vm-run    # qcow2 of the local build, booted in a browser VM
 just lint fmt-check
 just test-dinokeeper   # dinokeeper's bootstrap in the local build
+just test-trust        # `just trust-published` against fresh, stale and overridden host states
 just clean             # remove local builds, the pulled base and vm/output; containers are kept
 ```
 

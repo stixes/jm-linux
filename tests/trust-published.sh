@@ -1,0 +1,62 @@
+#!/usr/bin/bash
+# Checks `just trust-published` in IMAGE against the host states it has to handle, each in a
+# throwaway container with this checkout mounted read-only:
+#   jm-linux as built (no change), Bluefin without jm-linux's key (adds key, lookup and entry),
+#   a second run (no change), a stale key in /etc, a missing signature lookup, and a tag entry
+#   that overrides the repository's (refused).
+# The scenarios are scripts for the container; they expand there, not here.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+image="${1:?usage: tests/trust-published.sh IMAGE}"
+repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+
+run() {
+    echo "--- $1"
+    podman run --rm -v "${repo_dir}:/src:ro" -w /src "${image}" bash -euo pipefail -c '
+        fail() { echo "FAIL: $*" >&2; exit 1; }
+        trust() { just --justfile /src/Justfile --working-directory /src trust-published; }
+        policy=/etc/containers/policy.json
+        entry() { jq -c ".transports.docker[\"ghcr.io/stixes/jm-linux\"]" "${policy}"; }
+        want() { printf "[{\"type\":\"sigstoreSigned\",\"keyPath\":\"%s\",\"signedIdentity\":{\"type\":\"matchRepository\"}}]" "$1"; }
+        '"$2"
+}
+
+run "jm-linux as built: nothing to change" '
+    out="$(trust)"
+    grep -q "already requires" <<< "${out}" || fail "changed a jm-linux host: ${out}"
+    [[ "$(entry)" == "$(want /usr/lib/pki/containers/jm-linux.pub)" ]] || fail "entry is $(entry)"
+    echo "ok"'
+
+run "Bluefin host: key, lookup and entry added; others kept; second run changes nothing" '
+    # A Bluefin host: no jm-linux key in /usr, no lookup, no entry.
+    rm /usr/lib/pki/containers/jm-linux.pub /etc/containers/registries.d/jm-linux.yaml
+    jq "del(.transports.docker[\"ghcr.io/stixes/jm-linux\"])" "${policy}" > /tmp/p && cp /tmp/p "${policy}"
+    others="$(jq -S "del(.transports.docker[\"ghcr.io/stixes/jm-linux\"])" "${policy}")"
+    trust
+    [[ "$(entry)" == "$(want /etc/pki/containers/jm-linux.pub)" ]] || fail "entry is $(entry)"
+    cmp -s /etc/pki/containers/jm-linux.pub files/usr/lib/pki/containers/jm-linux.pub || fail "key not installed"
+    cmp -s /etc/containers/registries.d/jm-linux.yaml files/etc/containers/registries.d/jm-linux.yaml || fail "lookup not installed"
+    [[ "$(jq -S "del(.transports.docker[\"ghcr.io/stixes/jm-linux\"])" "${policy}")" == "${others}" ]] || fail "other entries changed"
+    grep -q "already requires" <<< "$(trust)" || fail "second run changed something"
+    echo "ok"'
+
+run "stale key in /etc: replaced" '
+    rm /usr/lib/pki/containers/jm-linux.pub
+    install -D -m 0644 /src/ci/base-trust/ublue-os.pub /etc/pki/containers/jm-linux.pub
+    jq ".transports.docker[\"ghcr.io/stixes/jm-linux\"] = $(want /etc/pki/containers/jm-linux.pub)" "${policy}" > /tmp/p && cp /tmp/p "${policy}"
+    trust
+    cmp -s /etc/pki/containers/jm-linux.pub files/usr/lib/pki/containers/jm-linux.pub || fail "stale key kept"
+    echo "ok"'
+
+run "missing signature lookup: reinstalled" '
+    rm /etc/containers/registries.d/jm-linux.yaml
+    trust
+    cmp -s /etc/containers/registries.d/jm-linux.yaml files/etc/containers/registries.d/jm-linux.yaml || fail "lookup missing"
+    echo "ok"'
+
+run "tag entry overriding the repository: refused" '
+    jq ".transports.docker[\"ghcr.io/stixes/jm-linux:latest\"] = [{\"type\": \"insecureAcceptAnything\"}]" "${policy}" > /tmp/p && cp /tmp/p "${policy}"
+    if out="$(trust 2>&1)"; then fail "accepted an overriding tag entry"; fi
+    grep -q "ghcr.io/stixes/jm-linux:latest" <<< "${out}" || fail "refusal does not name the entry: ${out}"
+    echo "ok"'

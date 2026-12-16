@@ -1,5 +1,6 @@
 #!/usr/bin/bash
-# Brave Origin from Brave's RPM repo; the repo file and key stay out of the image.
+# Brave Origin from Brave's RPM repo. The repo file and Brave's keys stay out of the image: the
+# RPM keyring trusts no Brave key once the install is done.
 set -euo pipefail
 
 # Brave's release signing keys (brave-core.asc, linked from https://brave.com/signing-keys/),
@@ -22,6 +23,8 @@ if [[ "${primaries}" != "${fingerprints}" ]]; then
     printf 'Unexpected key(s) in brave-core.asc:\n%s\n' "${primaries}" >&2
     exit 1
 fi
+# Keys in the RPM keyring before this step; every key added during it is removed at the end.
+keys_before="$(rpmkeys --list | cut -d' ' -f1 | LC_ALL=C sort)"
 rpm --import "${key}"
 
 # Written here rather than downloaded, so only signed packages from this baseurl are accepted.
@@ -32,6 +35,7 @@ enabled=1
 gpgcheck=1
 repo_gpgcheck=0
 baseurl=https://brave-browser-rpm-release.s3.brave.com/$basearch
+includepkgs=brave-origin brave-keyring
 EOF
 
 # The RPM unpacks into /opt (= /var/opt), which the image does not ship.
@@ -48,6 +52,26 @@ mv /var/opt/brave.com /usr/lib/opt/
 rmdir /var/opt
 
 rm /etc/yum.repos.d/brave-browser.repo
+
+# brave-keyring's %post imports Brave's release, beta and nightly keys from a background process
+# (/usr/libexec/brave-key-updater); let it finish, then drop every key this step added.
+for _ in $(seq 120); do
+    pgrep -f brave-key-updater > /dev/null || break
+    sleep 1
+done
+if pgrep -f brave-key-updater > /dev/null; then
+    echo "brave-key-updater still running after 2 minutes" >&2
+    exit 1
+fi
+while read -r fpr; do
+    uid="$(rpmkeys --list "${fpr}" | cut -d' ' -f2-)"
+    if [[ "${uid}" != *@brave.com\>* ]]; then
+        echo "Unexpected key added during the Brave step: ${fpr} ${uid}" >&2
+        exit 1
+    fi
+    rpmkeys --delete "${fpr}"
+    echo "Removed ${fpr} ${uid} from the RPM keyring"
+done < <(comm -13 <(echo "${keys_before}") <(rpmkeys --list | cut -d' ' -f1 | LC_ALL=C sort))
 
 # Repairs /var/opt/brave.com on installs where tmpfiles' L found something already there.
 systemctl enable jm-linux-brave-opt.service

@@ -29,28 +29,53 @@ deploy-published: trust-published
 trust-published:
     #!/usr/bin/bash
     # bootc checks a switch against the running host's policy, and a Bluefin host's policy does not
-    # know jm-linux's key yet. A no-op on hosts that already require it, such as jm-linux itself.
+    # know jm-linux's key yet. Converges the host to: the policy entry below for the repository,
+    # with a key identical to files/'s, and the signature lookup from registries.d. Every other
+    # policy entry stays; a more specific entry for a tag or digest, which would override the
+    # repository's, stops it. Prints what it changed; changes nothing on a host already there.
     set -euo pipefail
-    policy=/etc/containers/policy.json
     repo="{{ trimmed }}"
-    if jq -e --arg repo "${repo}" '.transports.docker[$repo][0] | .type == "sigstoreSigned" and (.keyPath | test("/jm-linux.pub$"))' "${policy}" > /dev/null 2>&1; then
-        echo "${policy} already requires jm-linux's signature on ${repo}"
-        exit 0
+    policy=/etc/containers/policy.json
+    src_key=files/usr/lib/pki/containers/jm-linux.pub
+    src_lookup=files/etc/containers/registries.d/jm-linux.yaml
+    lookup=/etc/containers/registries.d/jm-linux.yaml
+    # The image's own key (jm-linux hosts) when it is this one; else a copy in /etc (Bluefin hosts).
+    image_key=/usr/lib/pki/containers/jm-linux.pub
+    key=/etc/pki/containers/jm-linux.pub
+    if cmp -s "${image_key}" "${src_key}"; then key="${image_key}"; fi
+
+    overrides="$(jq -r --arg repo "${repo}" \
+        '.transports.docker // {} | keys[] | select(startswith($repo + ":") or startswith($repo + "@"))' "${policy}")"
+    if [[ -n "${overrides}" ]]; then
+        printf '%s has entries that override the one for %s:\n%s\nRemove them, then run this again.\n' \
+            "${policy}" "${repo}" "${overrides}" >&2
+        exit 1
     fi
-    # Kept under /etc: a Bluefin host has no jm-linux key in /usr. bootc keeps both files across
-    # the switch, since they differ from the image defaults.
-    sudo install -D -m 0644 files/usr/lib/pki/containers/jm-linux.pub /etc/pki/containers/jm-linux.pub
-    sudo install -D -m 0644 files/etc/containers/registries.d/jm-linux.yaml /etc/containers/registries.d/jm-linux.yaml
-    tmp="$(mktemp)"
-    trap 'rm -f "${tmp}"' EXIT
-    # Adds the one entry; every other entry of the host's policy stays as it is.
-    jq --arg repo "${repo}" '.transports.docker[$repo] = [{
-        "type": "sigstoreSigned",
-        "keyPath": "/etc/pki/containers/jm-linux.pub",
-        "signedIdentity": {"type": "matchRepository"}
-    }]' "${policy}" > "${tmp}"
-    sudo install -m 0644 "${tmp}" "${policy}"
-    echo "${policy} now requires jm-linux's signature on ${repo}"
+
+    changed=0
+    if [[ "${key}" != "${image_key}" ]] && ! cmp -s "${key}" "${src_key}"; then
+        sudo install -D -m 0644 "${src_key}" "${key}"
+        echo "installed ${key}"
+        changed=1
+    fi
+    if ! cmp -s "${lookup}" "${src_lookup}"; then
+        sudo install -D -m 0644 "${src_lookup}" "${lookup}"
+        echo "installed ${lookup}"
+        changed=1
+    fi
+    want="$(jq -nc --arg key "${key}" \
+        '[{"type": "sigstoreSigned", "keyPath": $key, "signedIdentity": {"type": "matchRepository"}}]')"
+    if ! jq -e --arg repo "${repo}" --argjson want "${want}" '.transports.docker[$repo] == $want' "${policy}" > /dev/null; then
+        tmp="$(mktemp)"
+        trap 'rm -f "${tmp}"' EXIT
+        jq --arg repo "${repo}" --argjson want "${want}" '.transports.docker[$repo] = $want' "${policy}" > "${tmp}"
+        sudo install -m 0644 "${tmp}" "${policy}"
+        echo "set the ${repo} entry in ${policy} (key ${key})"
+        changed=1
+    fi
+    if [[ "${changed}" == 0 ]]; then
+        echo "${policy} already requires jm-linux's signature on ${repo}"
+    fi
 
 # Build a qcow2 disk of the local build into vm/output/ (bootc-image-builder)
 vm-disk: build
@@ -67,10 +92,11 @@ vm-disk: build
 
 # Boot vm/output's qcow2; console at http://localhost:8006
 vm-run:
-    podman run --rm --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN \
+    # Rootless: keep-groups keeps /dev/kvm access through the kvm group; :Z labels the disk for SELinux.
+    podman run --rm --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --group-add keep-groups \
         -p 127.0.0.1:8006:8006 \
         -e CPU_CORES=4 -e RAM_SIZE=8G -e DISK_SIZE=64G -e TPM=Y \
-        -v ./vm/output/qcow2/disk.qcow2:/boot.qcow2 \
+        -v ./vm/output/qcow2/disk.qcow2:/boot.qcow2:Z \
         {{ qemu }}
 
 # Verify the published image: cosign key signature, then GitHub provenance and SBOM attestations
@@ -78,7 +104,7 @@ verify:
     #!/usr/bin/bash
     # Resolves latest once, so all three checks cover the same digest.
     set -euo pipefail
-    ref="{{ trimmed }}@$(skopeo inspect --no-creds --format '{{{{.Digest}}' docker://{{ published }})"
+    ref="{{ trimmed }}@$(skopeo inspect --no-tags --no-creds --format '{{{{.Digest}}' docker://{{ published }})"
     echo "Verifying ${ref}"
     cosign verify --insecure-ignore-tlog --new-bundle-format=false --key files/usr/lib/pki/containers/jm-linux.pub "${ref}" > /dev/null
     gh attestation verify "oci://${ref}" -R stixes/jm-linux
@@ -88,9 +114,13 @@ verify:
 lint:
     shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh files/usr/libexec/jm-linux/*
 
-# Check dinokeeper's bootstrap in the local build (recipes, install service)
+# Check dinokeeper's bootstrap in the local build (recipes, service, install, signature refusal)
 test-dinokeeper:
     tests/dinokeeper.sh {{ image }}
+
+# Check `just trust-published` against host states in the local build (fresh, stale, overridden)
+test-trust:
+    tests/trust-published.sh {{ image }}
 
 # Check the Brewfiles' syntax and that every formula and cask exists
 validate-brewfiles:
