@@ -1,0 +1,14 @@
+{
+  "default": [{"type": "insecureAcceptAnything"}],
+  "transports": {
+    "docker": {
+      "ghcr.io/ublue-os": [
+        {
+          "type": "sigstoreSigned",
+          "keyPath": "/etc/pki/containers/ublue-os.pub",
+          "signedIdentity": {"type": "matchRepository"}
+        }
+      ]
+    }
+  }
+}
