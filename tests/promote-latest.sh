@@ -1,8 +1,10 @@
 #!/usr/bin/bash
 # Checks ci/promote-latest.sh against a throwaway registry (podman, registry:2): a first
-# publication, a newer run, a re-run of an older run (same and rebuilt digest), the same run
-# again, a latest that predates the label, a candidate without it, and a failing registry read.
+# publication, a newer run, a retry after the move, re-runs of an older or the same run (reused
+# or rebuilt digest), a latest that predates the label, candidates and latests with missing,
+# empty or non-canonical labels, and a failing registry read. Each refusal must give its reason.
 set -euo pipefail
+shopt -s inherit_errexit   # a failing fixture step inside $(...) stops the test
 
 cd "$(dirname "$0")/.."
 promote="${PWD}/ci/promote-latest.sh"
@@ -36,60 +38,64 @@ for _ in $(seq 30); do
 done
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
-# Pushes a one-file image with run-number label $1 (none if empty) by digest; prints the digest.
+# Pushes a one-file image by digest and prints the digest. $1 is the run-number label's value as
+# written in a LABEL instruction (5, "", "<no value>"), or - for no label.
 push() {
-    local dir="${work}/img-$1-${RANDOM}" digest
-    mkdir -p "${dir}"
+    local dir digest
+    dir="$(mktemp -d "${work}/img.XXXXXX")"
     echo "${RANDOM}" > "${dir}/f"
-    printf 'FROM scratch\nCOPY f /f\n%s\n' "${1:+LABEL io.github.stixes.jm-linux.run-number=$1}" > "${dir}/Containerfile"
-    podman build -q -t "${name}:${1:-none}-${RANDOM}" --iidfile "${dir}/iid" "${dir}" > /dev/null
+    {
+        printf 'FROM scratch\nCOPY f /f\n'
+        if [[ "$1" != - ]]; then printf 'LABEL io.github.stixes.jm-linux.run-number=%s\n' "$1"; fi
+    } > "${dir}/Containerfile"
+    podman build -q -t "${name}:${dir##*.}" --iidfile "${dir}/iid" "${dir}" > /dev/null
     podman push -q "$(< "${dir}/iid")" "oci:${dir}/oci:x"
     digest="sha256:$(skopeo inspect --raw "oci:${dir}/oci:x" | sha256sum | cut -d' ' -f1)"
     skopeo copy -q --preserve-digests "oci:${dir}/oci:x" "docker://${image}@${digest}"
     echo "${digest}"
 }
 latest() { skopeo inspect --no-tags --format '{{.Digest}}' "docker://${image}:${tag}"; }
-expect_latest() { [[ "$(latest)" == "$1" ]] || fail "$2: latest is $(latest)"; echo "ok   $2"; }
+set_latest() { skopeo copy -q --preserve-digests "docker://${image}@$1" "docker://${image}:${tag}"; }
+promote() { GITHUB_OUTPUT="${work}/out" "${promote}" "${image}" "${tag}" "$1" > "${work}/log" 2>&1; }
+# expect DIGEST published=true|false LATEST MESSAGE: promotion succeeds with that output and latest.
+expect() {
+    : > "${work}/out"
+    promote "$1" || fail "$4: promotion failed: $(< "${work}/log")"
+    [[ "$(< "${work}/out")" == "$2" ]] || fail "$4: output '$(< "${work}/out")', expected $2"
+    [[ "$(latest)" == "$3" ]] || fail "$4: latest is $(latest)"
+    echo "ok   $4"
+}
+# refuse DIGEST REASON MESSAGE: promotion fails for REASON (a grep pattern) and latest stays.
+refuse() {
+    local before
+    before="$(latest)"
+    if promote "$1"; then fail "$3: promoted"; fi
+    grep -q "$2" "${work}/log" || fail "$3: failed for another reason: $(< "${work}/log")"
+    [[ "$(latest)" == "${before}" ]] || fail "$3: latest moved"
+    echo "ok   $3"
+}
 
 run5="$(push 5)"
 run6="$(push 6)"
-run5_rebuilt="$(push 5)"
-unlabeled="$(push "")"
+expect "${run5}" published=true "${run5}" "first publication"
+expect "${run6}" published=true "${run6}" "a newer run moves latest"
+expect "${run6}" published=true "${run6}" "a retry after the move counts as published"
+expect "${run5}" published=false "${run6}" "a re-run of an older run's digest does not move it"
+expect "$(push 5)" published=false "${run6}" "an older run rebuilt later does not"
+expect "$(push 6)" published=false "${run6}" "the same run rebuilt does not"
+
+set_latest "$(push -)"
 run7="$(push 7)"
+expect "${run7}" published=true "${run7}" "a latest without the label is replaced"
 
-"${promote}" "${image}" "${tag}" "${run5}" > /dev/null
-expect_latest "${run5}" "first publication"
-GITHUB_OUTPUT="${work}/out-moved" "${promote}" "${image}" "${tag}" "${run6}" > /dev/null
-expect_latest "${run6}" "a newer run moves latest"
-GITHUB_OUTPUT="${work}/out-kept" "${promote}" "${image}" "${tag}" "${run5}" > /dev/null
-expect_latest "${run6}" "a re-run of an older run's digest does not"
-[[ "$(< "${work}/out-moved")" == promoted=true && "$(< "${work}/out-kept")" == promoted=false ]] ||
-    fail "promoted output: moved '$(< "${work}/out-moved")', kept '$(< "${work}/out-kept")'"
-echo "ok   reports promoted=true/false to the workflow"
-"${promote}" "${image}" "${tag}" "${run5_rebuilt}" > /dev/null
-expect_latest "${run6}" "an older run rebuilt later does not"
-"${promote}" "${image}" "${tag}" "${run6}" > /dev/null
-expect_latest "${run6}" "the same run again does not"
-
-skopeo copy -q --preserve-digests "docker://${image}@${unlabeled}" "docker://${image}:${tag}"
-"${promote}" "${image}" "${tag}" "${run7}" > /dev/null
-expect_latest "${run7}" "a latest without the label is replaced"
-
-if "${promote}" "${image}" "${tag}" "${unlabeled}" > /dev/null 2>&1; then fail "promoted an image without the label"; fi
-expect_latest "${run7}" "a candidate without the label is refused"
-
-# Only canonical run numbers are compared: 010 would be octal 8, 08 an arithmetic error.
-for bad in 0 010 08 9223372036854775808; do
-    candidate="$(push "${bad}")"
-    if "${promote}" "${image}" "${tag}" "${candidate}" > /dev/null 2>&1; then fail "promoted run number ${bad}"; fi
+for bad in - '""' '"<no value>"' 0 010 08 9223372036854775808; do
+    refuse "$(push "${bad}")" "has no valid" "a candidate labeled ${bad} is refused"
 done
-expect_latest "${run7}" "non-canonical candidate run numbers are refused"
-skopeo copy -q --preserve-digests "docker://${image}@$(push 010)" "docker://${image}:${tag}"
-run9="$(push 9)"
-if "${promote}" "${image}" "${tag}" "${run9}" > /dev/null 2>&1; then fail "replaced a latest labeled 010"; fi
-[[ "$(latest)" != "${run9}" ]] || fail "replaced a latest labeled 010"
-echo "ok   a latest with a non-canonical run number is not replaced"
-skopeo copy -q --preserve-digests "docker://${image}@${run7}" "docker://${image}:${tag}"
+for bad in '""' '"<no value>"' 010; do
+    set_latest "$(push "${bad}")"
+    refuse "$(push 9)" "has an invalid" "a latest labeled ${bad} is not replaced"
+done
+set_latest "${run7}"
 
 # A registry that fails to answer for the tag (not 'manifest unknown') must stop the promotion.
 cat > "${work}/failing/skopeo" << EOF
@@ -102,7 +108,7 @@ exec ${work}/insecure/skopeo "\$@"
 EOF
 chmod +x "${work}/failing/skopeo"
 run8="$(push 8)"
-if PATH="${work}/failing:${PATH}" "${promote}" "${image}" "${tag}" "${run8}" > /dev/null 2>&1; then
-    fail "promoted although the registry did not answer for ${tag}"
-fi
-expect_latest "${run7}" "a failing registry read stops the promotion"
+if PATH="${work}/failing:${PATH}" promote "${run8}"; then fail "promoted although the registry did not answer for ${tag}"; fi
+grep -q "Cannot read" "${work}/log" || fail "failing read: failed for another reason: $(< "${work}/log")"
+[[ "$(latest)" == "${run7}" ]] || fail "failing read: latest moved"
+echo "ok   a failing registry read stops the promotion"

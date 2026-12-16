@@ -44,6 +44,12 @@ trust-published:
     key=/etc/pki/containers/jm-linux.pub
     if cmp -s "${image_key}" "${src_key}"; then key="${image_key}"; fi
 
+    # jq reads an empty file as no input and succeeds; refuse anything but a policy object.
+    if ! jq -e 'type == "object" and (.default | type == "array")' "${policy}" > /dev/null 2>&1; then
+        printf '%s is empty or not a containers policy. Restore it (on bootc: sudo cp /usr/etc/containers/policy.json %s), then run this again.\n' \
+            "${policy}" "${policy}" >&2
+        exit 1
+    fi
     overrides="$(jq -r --arg repo "${repo}" \
         '.transports.docker // {} | keys[] | select(startswith($repo + ":") or startswith($repo + "@"))' "${policy}")"
     if [[ -n "${overrides}" ]]; then
@@ -69,6 +75,7 @@ trust-published:
         tmp="$(mktemp)"
         trap 'rm -f "${tmp}"' EXIT
         jq --arg repo "${repo}" --argjson want "${want}" '.transports.docker[$repo] = $want' "${policy}" > "${tmp}"
+        jq -e --arg repo "${repo}" --argjson want "${want}" '.transports.docker[$repo] == $want' "${tmp}" > /dev/null
         sudo install -m 0644 "${tmp}" "${policy}"
         echo "set the ${repo} entry in ${policy} (key ${key})"
         changed=1

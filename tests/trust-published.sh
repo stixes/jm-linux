@@ -3,7 +3,7 @@
 # throwaway container without network, with just the files it needs mounted read-only:
 #   jm-linux as built (no change), Bluefin without jm-linux's key (adds key, lookup and entry),
 #   a second run (no change), a stale key in /etc, a missing signature lookup, and a tag entry
-#   that overrides the repository's (refused).
+#   that overrides the repository's or an empty policy (both refused, the policy left as it was).
 # The scenarios are scripts for the container; they expand there, not here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -68,4 +68,11 @@ run "tag entry overriding the repository: refused" '
     jq ".transports.docker[\"ghcr.io/stixes/jm-linux:latest\"] = [{\"type\": \"insecureAcceptAnything\"}]" "${policy}" > /tmp/p && cp /tmp/p "${policy}"
     if out="$(trust 2>&1)"; then fail "accepted an overriding tag entry"; fi
     grep -q "ghcr.io/stixes/jm-linux:latest" <<< "${out}" || fail "refusal does not name the entry: ${out}"
+    echo "ok"'
+
+run "empty policy: refused, left as it was" '
+    : > "${policy}"
+    if out="$(trust 2>&1)"; then fail "accepted an empty policy"; fi
+    grep -q "empty or not a containers policy" <<< "${out}" || fail "refusal does not say why: ${out}"
+    [[ ! -s "${policy}" ]] || fail "changed the empty policy"
     echo "ok"'

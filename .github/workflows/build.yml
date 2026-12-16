@@ -243,7 +243,7 @@ jobs:
     needs: [build, sign]
     runs-on: ubuntu-24.04
     outputs:
-      promoted: ${{ steps.promote.outputs.promoted }}
+      published: ${{ steps.promote.outputs.published }}
     permissions:
       contents: read
       packages: write
@@ -293,10 +293,11 @@ jobs:
 
   # Vulnerability visibility only: findings and scanner or artifact trouble never fail the run
   # (continue-on-error on the job), but the summary says when a scan or its upload failed.
-  # Scans only what was published: a declined (older) run has nothing to add to code scanning.
+  # Scans only what latest names: a declined (older) run has nothing to add to code scanning,
+  # while a retry that finds latest already moved to its digest still gets its scan.
   scan:
     needs: [build, publish]
-    if: needs.publish.outputs.promoted == 'true'
+    if: needs.publish.outputs.published == 'true'
     runs-on: ubuntu-24.04
     continue-on-error: true
     permissions:
