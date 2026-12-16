@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Checks `just trust-published` in IMAGE against the host states it has to handle, each in a
-# throwaway container with this checkout mounted read-only:
+# throwaway container without network, with just the files it needs mounted read-only:
 #   jm-linux as built (no change), Bluefin without jm-linux's key (adds key, lookup and entry),
 #   a second run (no change), a stale key in /etc, a missing signature lookup, and a tag entry
 #   that overrides the repository's (refused).
@@ -11,9 +11,18 @@ set -euo pipefail
 image="${1:?usage: tests/trust-published.sh IMAGE}"
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 
+# Only the files the recipe and the scenarios read go into the containers, never the checkout
+# (which may hold a local cosign.key); :Z labels the copy for SELinux hosts.
+fixture="$(mktemp -d)"
+trap 'rm -rf "${fixture}"' EXIT
+for f in Justfile files/usr/lib/pki/containers/jm-linux.pub files/etc/containers/registries.d/jm-linux.yaml \
+    ci/base-trust/ublue-os.pub; do
+    install -D -m 0644 "${repo_dir}/${f}" "${fixture}/${f}"
+done
+
 run() {
     echo "--- $1"
-    podman run --rm -v "${repo_dir}:/src:ro" -w /src "${image}" bash -euo pipefail -c '
+    podman run --rm --network none -v "${fixture}:/src:ro,Z" -w /src "${image}" bash -euo pipefail -c '
         fail() { echo "FAIL: $*" >&2; exit 1; }
         trust() { just --justfile /src/Justfile --working-directory /src trust-published; }
         policy=/etc/containers/policy.json

@@ -35,10 +35,25 @@ install-claude-desktop:
     keyring=/usr/share/keyrings/claude-desktop.asc
     source=/etc/apt/sources.list.d/claude-desktop.list
     key="$(mktemp)"
-    # The Claude source this recipe wrote earlier sits out the first update, so a broken key or
-    # source cannot block its own repair; on failure it is put back as it was.
-    if [[ -e "${source}" ]]; then sudo mv "${source}" "${source}.disabled"; fi
-    trap 'rm -f "${key}"; if [[ -e "${source}.disabled" ]]; then sudo mv "${source}.disabled" "${source}"; fi' EXIT
+    # The source and key this recipe wrote earlier are saved, and the source sits out the first
+    # update, so a broken one cannot block its own repair. Until the whole run succeeds, a
+    # failure puts both back as they were (or removes them if there were none).
+    backup="$(mktemp -d)"
+    if [[ -e "${source}" ]]; then cp "${source}" "${backup}/source"; fi
+    if [[ -e "${keyring}" ]]; then cp "${keyring}" "${backup}/keyring"; fi
+    finish() {
+        local status=$?
+        rm -f "${key}"
+        if ((status != 0)); then
+            for f in source keyring; do
+                if [[ -e "${backup}/${f}" ]]; then sudo install -m 0644 "${backup}/${f}" "${!f}"; else sudo rm -f "${!f}"; fi
+            done
+            echo "Restored the previous Claude apt source and key" >&2
+        fi
+        rm -rf "${backup}"
+    }
+    trap finish EXIT
+    sudo rm -f "${source}"
     # --error-on=any: a repository that fails to update stops the recipe instead of a stale index.
     sudo apt-get update -qq --error-on=any
     sudo apt-get install -y -qq curl gnupg
@@ -53,7 +68,6 @@ install-claude-desktop:
     sudo install -m 0644 "${key}" "${keyring}"
     echo "deb [signed-by=${keyring}] https://downloads.claude.ai/claude-desktop/apt/stable stable main" |
         sudo tee "${source}" > /dev/null
-    sudo rm -f "${source}.disabled"
     sudo apt-get update -qq --error-on=any
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y claude-desktop
     distrobox-export --app claude-desktop --export-label none

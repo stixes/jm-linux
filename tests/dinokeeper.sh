@@ -49,12 +49,13 @@ podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
     [[ -x "${ext}/usr/bin/dinokeeper" ]] || fail "no dinokeeper binary in ${ext}"
     release="${ext}/usr/lib/extension-release.d/extension-release.dinokeeper"
     grep -q "^IMAGE_VERSION=sha256:" "${release}" || fail "extension-release lacks the image digest"
-    # systemd-sysext merges an extension only if its ID is _any or the OS ID, and its architecture is ours.
-    id="$(sed -n "s/^ID=//p" "${release}")"
-    os_id="$(. /usr/lib/os-release && echo "${ID}")"
-    [[ "${id}" == _any || "${id}" == "${os_id}" ]] || fail "extension ID=${id} does not match this OS (${os_id})"
-    arch="$(sed -n "s/^ARCHITECTURE=//p" "${release}")"
-    [[ -z "${arch}" || "${arch}" == "$(uname -m | tr _ -)" ]] || fail "extension ARCHITECTURE=${arch} is not $(uname -m)"
+    # dinokeeper'"'"'s contract is a portable extension: ID=_any, which systemd-sysext merges on any OS
+    # release without VERSION_ID or SYSEXT_LEVEL checks, for our architecture. Any other release
+    # metadata fails here for review, since this test cannot tell whether systemd would merge it.
+    id="$(. "${release}" && echo "${ID:-}")"
+    arch="$(. "${release}" && echo "${ARCHITECTURE:-}")"
+    [[ "${id}" == _any ]] || fail "extension ID=${id:-unset}; expected _any (review against systemd-sysext)"
+    [[ "${arch}" == "$(uname -m | tr _ -)" ]] || fail "extension ARCHITECTURE=${arch:-unset} is not $(uname -m)"
     "${install_cmd[@]}" | grep -q "up to date" || fail "a second install did not see itself up to date"
     /usr/libexec/dinokeeper/sysext remove
     [[ ! -e "${ext}" ]] || fail "remove left ${ext}"

@@ -63,7 +63,11 @@ if pgrep -f brave-key-updater > /dev/null; then
     echo "brave-key-updater still running after 2 minutes" >&2
     exit 1
 fi
+# Each list is a checked command substitution, so a failing rpmkeys stops the build.
+keys_after="$(rpmkeys --list | cut -d' ' -f1 | LC_ALL=C sort)"
+added="$(comm -13 <(echo "${keys_before}") <(echo "${keys_after}"))"
 while read -r fpr; do
+    [[ -n "${fpr}" ]] || continue
     uid="$(rpmkeys --list "${fpr}" | cut -d' ' -f2-)"
     if [[ "${uid}" != *@brave.com\>* ]]; then
         echo "Unexpected key added during the Brave step: ${fpr} ${uid}" >&2
@@ -71,7 +75,13 @@ while read -r fpr; do
     fi
     rpmkeys --delete "${fpr}"
     echo "Removed ${fpr} ${uid} from the RPM keyring"
-done < <(comm -13 <(echo "${keys_before}") <(rpmkeys --list | cut -d' ' -f1 | LC_ALL=C sort))
+done <<< "${added}"
+keys_final="$(rpmkeys --list | cut -d' ' -f1 | LC_ALL=C sort)"
+if [[ "${keys_final}" != "${keys_before}" ]]; then
+    printf 'The RPM keyring differs from before the Brave step:\n%s\n' \
+        "$(diff <(echo "${keys_before}") <(echo "${keys_final}"))" >&2
+    exit 1
+fi
 
 # Repairs /var/opt/brave.com on installs where tmpfiles' L found something already there.
 systemctl enable jm-linux-brave-opt.service

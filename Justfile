@@ -112,7 +112,7 @@ verify:
 
 # shellcheck the build steps, validators, tests and the image's own scripts
 lint:
-    shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh files/usr/libexec/jm-linux/*
+    shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh ci/*.sh files/usr/libexec/jm-linux/*
 
 # Check dinokeeper's bootstrap in the local build (recipes, service, install, signature refusal)
 test-dinokeeper:
@@ -121,6 +121,10 @@ test-dinokeeper:
 # Check `just trust-published` against host states in the local build (fresh, stale, overridden)
 test-trust:
     tests/trust-published.sh {{ image }}
+
+# Check that CI moves latest only forward (ci/promote-latest.sh, against a throwaway registry)
+test-promote:
+    tests/promote-latest.sh
 
 # Check the Brewfiles' syntax and that every formula and cask exists
 validate-brewfiles:

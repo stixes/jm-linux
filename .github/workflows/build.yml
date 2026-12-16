@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Lint
-        run: shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh files/usr/libexec/jm-linux/*
+        run: shellcheck build/*.sh brew/validate.sh flatpak/validate.sh tests/*.sh ci/*.sh files/usr/libexec/jm-linux/*
 
       - name: Validate Brewfiles
         run: |
@@ -75,6 +75,7 @@ jobs:
       - name: Build image
         # The base is already pulled and verified; --pull=missing keeps the build from refetching it.
         # The source label links the GHCR package to this repo (visibility, Actions access).
+        # run-number orders publications (ci/promote-latest.sh); re-runs keep it.
         env:
           BASE_REF: ${{ steps.base.outputs.ref }}
         run: |
@@ -82,6 +83,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             --label "org.opencontainers.image.revision=${{ github.sha }}" \
             --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --label "io.github.stixes.jm-linux.run-number=${{ github.run_number }}" \
             -t "jm-linux:${TAG}" .
 
       - name: Test dinokeeper
@@ -89,6 +91,9 @@ jobs:
 
       - name: Test trust-published
         run: tests/trust-published.sh "jm-linux:${TAG}"
+
+      - name: Test promote-latest
+        run: tests/promote-latest.sh
 
       - name: Install syft
         if: steps.mode.outputs.publish == 'true'
@@ -268,25 +273,18 @@ jobs:
           sbom-path: sbom.cdx.json
           push-to-registry: true
 
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ci/promote-latest.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Move latest to the signed digest
-        # A re-run of an older run (same SHA, its old digest) must not roll latest back: compare
-        # the build times CI labels every image with. Rolling back is a deliberate manual copy.
+        # Only forward, by the run-number label: a re-run of an older run never rolls latest back.
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
-        run: |
-          created() { skopeo inspect --no-tags --format '{{index .Labels "org.opencontainers.image.created"}}' "$1"; }
-          new="$(created "docker://${IMAGE}@${DIGEST}")"
-          [[ "${new}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { echo "No build time label on ${DIGEST}" >&2; exit 1; }
-          if current="$(created "docker://${IMAGE}:${TAG}" 2> /dev/null)" && [[ ! "${new}" > "${current}" ]]; then
-            echo "::warning::Not moving ${TAG}: it names a build from ${current}, this one is from ${new}"
-            exit 0
-          fi
-          skopeo copy --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${TAG}"
-          now="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${IMAGE}:${TAG}")"
-          if [[ "${now}" != "${DIGEST}" ]]; then
-            echo "${IMAGE}:${TAG} is ${now}, expected ${DIGEST}" >&2
-            exit 1
-          fi
+        run: ci/promote-latest.sh "${IMAGE}" "${TAG}" "${DIGEST}"
 
   # Vulnerability visibility only: findings and scanner or artifact trouble never fail the run
   # (continue-on-error on the job), but the summary says when a scan or its upload failed.

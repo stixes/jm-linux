@@ -15,7 +15,7 @@ A personal [bootc](https://bootc-dev.github.io/bootc/) image: [Bluefin DX](https
 
 ## Builds and updates
 
-GitHub Actions builds the image on pushes to `main` and every Saturday. It builds from one digest of `bluefin-dx:stable`, accepted only with Universal Blue's signature (`ci/base-trust`). The build job has no write access; a separate job pushes the image by digest, another signs it with cosign (it alone holds the signing key), and it gets GitHub attestations (SLSA build provenance and a CycloneDX SBOM). Only then does `ghcr.io/stixes/jm-linux:latest` move to it, and only forward: `latest` always names the newest signed, attested build. A grype scan follows; the Security tab shows only findings jm-linux adds, while findings inherited from Bluefin are counted in the run summary, which also says when a scan or its upload failed. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
+GitHub Actions builds the image on pushes to `main` and every Saturday. It builds from one digest of `bluefin-dx:stable`, accepted only with Universal Blue's signature (`ci/base-trust`). The build job has no write access; a separate job pushes the image by digest, another signs it with cosign (it alone holds the signing key), and it gets GitHub attestations (SLSA build provenance and a CycloneDX SBOM). Only then does `ghcr.io/stixes/jm-linux:latest` move to it, and only forward: re-running an older workflow run never rolls it back (`ci/promote-latest.sh`). A grype scan follows; the Security tab shows only findings jm-linux adds, while findings inherited from Bluefin are counted in the run summary, which also says when a scan or its upload failed. The image trusts only that signature for its own updates (`build/40-image-trust.sh`), so Bluefin's automatic updates or `sudo bootc upgrade` pick up new builds once the machine tracks it.
 
 ### Switching a Bluefin machine to jm-linux
 
@@ -44,6 +44,7 @@ just vm-disk vm-run    # qcow2 of the local build, booted in a browser VM
 just lint fmt-check
 just test-dinokeeper   # dinokeeper's bootstrap in the local build
 just test-trust        # `just trust-published` against fresh, stale and overridden host states
+just test-promote      # CI moves latest only forward (throwaway registry)
 just clean             # remove local builds, the pulled base and vm/output; containers are kept
 ```
 
