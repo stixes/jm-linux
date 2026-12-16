@@ -148,7 +148,7 @@ jobs:
           name: oci
           path: ${{ runner.temp }}/oci
           compression-level: 0   # the layers are compressed already
-          retention-days: 1
+          retention-days: 7      # "Re-run failed jobs" on a failed push needs it; past that, start a new run
           if-no-files-found: error
 
   # Uploads the layout to the registry by digest only (no tag), on a runner that ran none of the

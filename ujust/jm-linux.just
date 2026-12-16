@@ -26,9 +26,16 @@ install-claude-desktop:
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
-    podman container exists "${box}" || distrobox create --yes --no-entry \
-        --name "${box}" --image quay.io/toolbx/ubuntu-toolbox:24.04 \
-        --home "${HOME}/.local/distrobox-home/${box}"
+    # podman container exists: 0 exists, 1 absent, anything else is podman failing (stop there).
+    status=0
+    podman container exists "${box}" || status=$?
+    case "${status}" in
+        0) ;;
+        1) distrobox create --yes --no-entry \
+            --name "${box}" --image quay.io/toolbx/ubuntu-toolbox:24.04 \
+            --home "${HOME}/.local/distrobox-home/${box}" ;;
+        *) echo "podman cannot check for the ${box} container (exit ${status})" >&2; exit "${status}" ;;
+    esac
     distrobox enter "${box}" -- bash -euo pipefail -s <<'SETUP'
     # Anthropic's apt signing key, accepted only with this fingerprint.
     fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
@@ -87,8 +94,16 @@ remove-claude-desktop:
     set -euo pipefail
     box=claude-desktop
     gum confirm "Remove the ${box} distrobox and ~/.local/distrobox-home/${box}?" || exit 0
-    if podman container exists "${box}"; then
-        distrobox enter "${box}" -- distrobox-export --app claude-desktop --delete || true
-        distrobox rm --force "${box}"
-    fi
+    # podman container exists: 0 exists, 1 absent, anything else is podman failing: then nothing is
+    # removed, so the home is never deleted while its container may still be there.
+    status=0
+    podman container exists "${box}" || status=$?
+    case "${status}" in
+        0)
+            distrobox enter "${box}" -- distrobox-export --app claude-desktop --delete || true
+            distrobox rm --force "${box}"
+            ;;
+        1) ;;
+        *) echo "podman cannot check for the ${box} container (exit ${status}); nothing removed" >&2; exit "${status}" ;;
+    esac
     rm -rf "${HOME}/.local/distrobox-home/${box}"

@@ -60,10 +60,11 @@ if current_json="$(inspect "${image}:${tag}")"; then
         exit 0
     elif ((10#${new} == 10#${current})); then
         # A full re-run rebuilt this run after an earlier attempt already moved TAG. That digest
-        # stays; its scan ran only if the attempt got that far. Recover with "Re-run failed jobs".
+        # stays; its scan ran only if the attempt got that far, and GitHub cannot re-run jobs of an
+        # earlier attempt. A new run publishes and scans a fresh build.
         echo "::warning::Not moving ${tag}: an earlier attempt of run ${current} already published ${current_digest}," \
-            "and this attempt rebuilt it as ${digest}. If that attempt's scan did not run, use" \
-            "\"Re-run failed jobs\" on it, not \"Re-run all jobs\"."
+            "and this attempt rebuilt it as ${digest}. If that attempt's scan did not run, start a new run" \
+            "on main (Actions > Build jm-linux > Run workflow): it publishes and scans a fresh build."
         outcome false
         exit 0
     fi

@@ -105,8 +105,8 @@ expect "${run6}" published=true "${run6}" "a retry after the move counts as publ
 expect "${run5}" published=false "${run6}" "a re-run of an older run's digest does not move it"
 expect "$(push 5)" published=false "${run6}" "an older run rebuilt later does not"
 expect "$(push 6)" published=false "${run6}" "the same run rebuilt does not"
-grep -q 'Re-run failed jobs' "${work}/log" || fail "same-run rebuild: no recovery warning: $(< "${work}/log")"
-echo "ok   ... and says how to recover the earlier attempt's scan"
+grep -q 'start a new run' "${work}/log" || fail "same-run rebuild: no recovery warning: $(< "${work}/log")"
+echo "ok   ... and says how to get a scanned publication"
 
 set_latest "$(push -)"
 run7="$(push 7)"
