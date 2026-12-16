@@ -98,10 +98,17 @@ run "default accepting anything: refused (bootc would refuse the switch)" '
     [[ "$(cat "${policy}")" == "${before}" ]] || fail "changed the refused policy"
     echo "ok"'
 
-run "another registries.d file for the repository or a tag of it: refused" '
-    for scope in ghcr.io/stixes/jm-linux ghcr.io/stixes/jm-linux:latest; do
-        printf "docker:\n  %s:\n    use-sigstore-attachments: true\n" "${scope}" > /etc/containers/registries.d/other.yaml
-        if out="$(trust 2>&1)"; then fail "accepted a second lookup for ${scope}"; fi
-        grep -q "other.yaml also configures ${scope}" <<< "${out}" || fail "refusal does not name the file: ${out}"
+run "another registries.d file for the repository or a tag of it: refused (.yaml, hidden too)" '
+    d=/etc/containers/registries.d
+    for file in other.yaml .old.yaml; do
+        for scope in ghcr.io/stixes/jm-linux ghcr.io/stixes/jm-linux:latest; do
+            printf "docker:\n  %s:\n    use-sigstore-attachments: true\n" "${scope}" > "${d}/${file}"
+            if out="$(trust 2>&1)"; then fail "accepted a second lookup for ${scope} in ${file}"; fi
+            grep -q "${file} also configures ${scope}" <<< "${out}" || fail "refusal does not name the file: ${out}"
+        done
+        rm "${d}/${file}"
     done
+    # containers/image reads only .yaml, so a .yml file is no conflict.
+    printf "docker:\n  ghcr.io/stixes/jm-linux:\n    use-sigstore-attachments: true\n" > "${d}/other.yml"
+    grep -q "already requires" <<< "$(trust)" || fail "a .yml file was taken for a conflict"
     echo "ok"'

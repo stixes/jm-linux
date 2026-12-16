@@ -47,8 +47,9 @@ trust-published:
     # The host's configuration must be one bootc can use and this recipe can change without losing
     # anything; otherwise it stops before any change and says why. Python, not jq: jq silently
     # merges duplicate keys, which containers-policy.json(5) rejects.
-    python3 -I - "${policy}" "${repo}" "$(basename "${lookup}")" << 'PY'
-    import glob, json, os, sys
+    # /usr/bin/python3: the distribution's interpreter, which has PyYAML, whatever is first on PATH.
+    /usr/bin/python3 -I - "${policy}" "${repo}" "$(basename "${lookup}")" << 'PY'
+    import json, os, sys
     import yaml
 
     policy, repo, ours = sys.argv[1:]
@@ -85,10 +86,12 @@ trust-published:
     if found:
         sys.exit(f"{policy} has entries that override the one for {repo}: {', '.join(found)}. "
                  "Remove them, then run this again.")
-    # registries.d: no other file may configure this repository (or a tag or digest of it).
-    for path in sorted(glob.glob("/etc/containers/registries.d/*.yaml")
-                       + glob.glob("/etc/containers/registries.d/*.yml")):
-        if os.path.basename(path) == ours:
+    # registries.d: no other file may configure this repository (or a tag or digest of it). Files
+    # as containers/image reads them: every regular file ending in .yaml, hidden ones included.
+    d = "/etc/containers/registries.d"
+    for name in sorted(os.listdir(d) if os.path.isdir(d) else []):
+        path = os.path.join(d, name)
+        if name == ours or not name.endswith(".yaml") or not os.path.isfile(path):
             continue
         with open(path) as f:
             docker = (yaml.safe_load(f) or {}).get("docker") or {}

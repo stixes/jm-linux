@@ -12,7 +12,8 @@ flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrep
 # Prints "<app> <branch>" per preinstall group ("-" for a missing Branch=), or fails on a file
 # GKeyFile rejects or one without preinstall groups.
 apps() {
-    python3 -I - "$1" << 'PY'
+    # The distribution's interpreter, which has gi (python3-gi), whatever is first on PATH.
+    /usr/bin/python3 -I - "$1" << 'PY'
 import sys
 import gi
 gi.require_version("GLib", "2.0")
