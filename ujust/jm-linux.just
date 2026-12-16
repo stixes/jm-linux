@@ -20,14 +20,35 @@ setup-dev-tools:
 setup-fonts:
     brew bundle --file {{ brew_dir }}/fonts.Brewfile
 
+# Stops unless distrobox uses podman (Bluefin's default), which the Claude Desktop recipes check,
+# remove and clean up with; its exported launchers then reach the box the same way.
+_distrobox-uses-podman:
+    #!/usr/bin/bash
+    set -euo pipefail
+    # distrobox's own lookup: these config files in order, then DBX_CONTAINER_MANAGER; autodetect
+    # takes podman whenever it is installed.
+    manager="$(
+        container_manager=autodetect
+        for f in /usr/share/distrobox/distrobox.conf /usr/share/defaults/distrobox/distrobox.conf \
+            /usr/etc/distrobox/distrobox.conf /usr/local/share/distrobox/distrobox.conf \
+            /etc/distrobox/distrobox.conf "${XDG_CONFIG_HOME:-${HOME}/.config}/distrobox/distrobox.conf" \
+            "${HOME}/.distroboxrc"; do
+            # shellcheck source=/dev/null
+            if [[ -r "${f}" ]]; then . "${f}"; fi
+        done
+        echo "${DBX_CONTAINER_MANAGER:-${container_manager}}"
+    )"
+    if [[ "${manager}" != podman && "${manager}" != autodetect ]] || ! command -v podman > /dev/null; then
+        echo "distrobox uses ${manager}; the Claude Desktop recipes need it to use podman (Bluefin's default)." >&2
+        exit 1
+    fi
+
 # Install or upgrade Claude Desktop in an Ubuntu distrobox with its own home
 [group('jm-linux')]
-install-claude-desktop:
+install-claude-desktop: _distrobox-uses-podman
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
-    # The box lives in podman, whatever distrobox is configured to use; the checks below ask podman.
-    export DBX_CONTAINER_MANAGER=podman
     # podman container exists: 0 exists, 1 absent, anything else is podman failing (stop there).
     status=0
     podman container exists "${box}" || status=$?
@@ -91,27 +112,26 @@ install-claude-desktop:
 
 # Remove Claude Desktop, its distrobox and its home (sign-in and app data)
 [group('jm-linux')]
-remove-claude-desktop:
+remove-claude-desktop: _distrobox-uses-podman
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
-    export DBX_CONTAINER_MANAGER=podman
     gum confirm "Remove the ${box} distrobox and ~/.local/distrobox-home/${box}?" || exit 0
     # podman container exists: 0 exists, 1 absent, anything else is podman failing: then nothing is
     # removed, so the home is never deleted while its container may still be there.
     status=0
     podman container exists "${box}" || status=$?
     case "${status}" in
-        0)
-            distrobox enter "${box}" -- distrobox-export --app claude-desktop --delete || true
-            distrobox rm --force "${box}"
-            ;;
+        # podman rm, not distrobox rm or distrobox-export --delete: their launcher cleanup also
+        # matches launchers that are not this box's. This box's launchers go below.
+        0) podman rm --force "${box}" > /dev/null ;;
         1) ;;
         *) echo "podman cannot check for the ${box} container (exit ${status}); nothing removed" >&2; exit "${status}" ;;
     esac
-    # Launchers distrobox-export left for this box (also when the container was removed some other
-    # way): only <box>-*.desktop files whose Exec enters this box, so other Claude launchers stay.
-    for launcher in "${XDG_DATA_HOME:-${HOME}/.local/share}/applications/${box}"-*.desktop; do
+    # Launchers distrobox-export left for this box, in the host directory it writes them to (also
+    # when the container was removed some other way): only <box>-*.desktop files whose Exec enters
+    # this box, so other Claude launchers stay.
+    for launcher in "${HOME}/.local/share/applications/${box}"-*.desktop; do
         if [[ -f "${launcher}" ]] && grep -qE "^Exec=.*distrobox-enter +(-n|--name) +${box}( |$)" "${launcher}"; then
             rm -f "${launcher}"
             echo "Removed ${launcher}"
