@@ -384,7 +384,7 @@ jobs:
           added="$(count "${SCAN_OK}" \
             'if (.runs | type) == "array" and all(.runs[]; (.results | type) == "array")
              then [.runs[].results[]] | length else error("not SARIF") end' "${SARIF}")"
-          inherited="$(count "${BASE_OK}" \
+          in_base="$(count "${BASE_OK}" \
             'if (.matches | type) == "array" then .matches | length else error("no matches array") end' "${BASE_JSON}")"
           case "${UPLOAD}" in
             success) upload="uploaded to code scanning" ;;
@@ -393,6 +393,6 @@ jobs:
           {
             echo "### Vulnerabilities with a fix available"
             echo "- Added by jm-linux: ${added}, ${upload}"
-            echo "- Inherited from \`${BASE_REF}\`: ${inherited}"
+            echo "- In the base image \`${BASE_REF}\` itself (some may be fixed in jm-linux): ${in_base}"
             echo "- Bluefin's own SBOM and provenance: \`cosign tree ${BASE_REF}\`"
           } >> "$GITHUB_STEP_SUMMARY"
