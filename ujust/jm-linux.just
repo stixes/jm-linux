@@ -26,6 +26,8 @@ install-claude-desktop:
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
+    # The box lives in podman, whatever distrobox is configured to use; the checks below ask podman.
+    export DBX_CONTAINER_MANAGER=podman
     # podman container exists: 0 exists, 1 absent, anything else is podman failing (stop there).
     status=0
     podman container exists "${box}" || status=$?
@@ -93,6 +95,7 @@ remove-claude-desktop:
     #!/usr/bin/bash
     set -euo pipefail
     box=claude-desktop
+    export DBX_CONTAINER_MANAGER=podman
     gum confirm "Remove the ${box} distrobox and ~/.local/distrobox-home/${box}?" || exit 0
     # podman container exists: 0 exists, 1 absent, anything else is podman failing: then nothing is
     # removed, so the home is never deleted while its container may still be there.
@@ -106,4 +109,12 @@ remove-claude-desktop:
         1) ;;
         *) echo "podman cannot check for the ${box} container (exit ${status}); nothing removed" >&2; exit "${status}" ;;
     esac
+    # Launchers distrobox-export left for this box (also when the container was removed some other
+    # way): only <box>-*.desktop files whose Exec enters this box, so other Claude launchers stay.
+    for launcher in "${XDG_DATA_HOME:-${HOME}/.local/share}/applications/${box}"-*.desktop; do
+        if [[ -f "${launcher}" ]] && grep -qE "^Exec=.*distrobox-enter +(-n|--name) +${box}( |$)" "${launcher}"; then
+            rm -f "${launcher}"
+            echo "Removed ${launcher}"
+        fi
+    done
     rm -rf "${HOME}/.local/distrobox-home/${box}"
