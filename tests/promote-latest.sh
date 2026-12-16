@@ -7,6 +7,9 @@ set -euo pipefail
 shopt -s inherit_errexit   # a failing fixture step inside $(...) stops the test
 
 cd "$(dirname "$0")/.."
+for tool in podman skopeo jq curl; do
+    command -v "${tool}" > /dev/null || { echo "tests/promote-latest.sh needs ${tool}" >&2; exit 1; }
+done
 promote="${PWD}/ci/promote-latest.sh"
 registry_image=docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 port=5055
@@ -102,6 +105,8 @@ expect "${run6}" published=true "${run6}" "a retry after the move counts as publ
 expect "${run5}" published=false "${run6}" "a re-run of an older run's digest does not move it"
 expect "$(push 5)" published=false "${run6}" "an older run rebuilt later does not"
 expect "$(push 6)" published=false "${run6}" "the same run rebuilt does not"
+grep -q 'Re-run failed jobs' "${work}/log" || fail "same-run rebuild: no recovery warning: $(< "${work}/log")"
+echo "ok   ... and says how to recover the earlier attempt's scan"
 
 set_latest "$(push -)"
 run7="$(push 7)"
