@@ -34,23 +34,30 @@ install-claude-desktop:
     fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
     keyring=/usr/share/keyrings/claude-desktop.asc
     source=/etc/apt/sources.list.d/claude-desktop.list
-    key="$(mktemp)"
+    # Both are files this recipe writes; a symlink there is someone else's setup, left alone.
+    for f in "${source}" "${keyring}"; do
+        if [[ -L "${f}" ]]; then
+            echo "${f} is a symlink; this recipe manages it as a plain file. Remove the link to continue." >&2
+            exit 1
+        fi
+    done
     # The source and key this recipe wrote earlier are saved, and the source sits out the first
     # update, so a broken one cannot block its own repair. Until the whole run succeeds, a
     # failure puts both back as they were (or removes them if there were none).
+    key="$(mktemp)"
     backup="$(mktemp -d)"
-    if [[ -e "${source}" ]]; then cp "${source}" "${backup}/source"; fi
-    if [[ -e "${keyring}" ]]; then cp "${keyring}" "${backup}/keyring"; fi
+    if [[ -e "${source}" ]]; then sudo cp -a "${source}" "${backup}/source"; fi
+    if [[ -e "${keyring}" ]]; then sudo cp -a "${keyring}" "${backup}/keyring"; fi
     finish() {
         local status=$?
         rm -f "${key}"
         if ((status != 0)); then
             for f in source keyring; do
-                if [[ -e "${backup}/${f}" ]]; then sudo install -m 0644 "${backup}/${f}" "${!f}"; else sudo rm -f "${!f}"; fi
+                if [[ -e "${backup}/${f}" ]]; then sudo cp -a "${backup}/${f}" "${!f}"; else sudo rm -f "${!f}"; fi
             done
             echo "Restored the previous Claude apt source and key" >&2
         fi
-        rm -rf "${backup}"
+        sudo rm -rf "${backup}"
     }
     trap finish EXIT
     sudo rm -f "${source}"

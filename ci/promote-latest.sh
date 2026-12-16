@@ -16,25 +16,31 @@ label=io.github.stixes.jm-linux.run-number
 
 err="$(mktemp)"
 trap 'rm -f "${err}"' EXIT
+# A run number as GitHub writes it: a positive decimal without leading zeros, short enough for
+# bash arithmetic. Anything else is refused, never compared.
+valid() { [[ "$1" =~ ^[1-9][0-9]{0,17}$ ]]; }
+# Records whether TAG moved, for the workflow (promoted=true|false).
+outcome() { echo "promoted=$1" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 # Prints the label of docker://$1; fails with skopeo's error in ${err}.
 run_number() {
     skopeo inspect --no-tags --format "{{index .Labels \"${label}\"}}" "docker://$1" 2> "${err}"
 }
 
 new="$(run_number "${image}@${digest}")" || { cat "${err}" >&2; exit 1; }
-if [[ ! "${new}" =~ ^[0-9]+$ ]]; then
-    echo "${image}@${digest} has no ${label} label (got '${new}')" >&2
+if ! valid "${new}"; then
+    echo "${image}@${digest} has no valid ${label} label (got '${new}')" >&2
     exit 1
 fi
 
 if current="$(run_number "${image}:${tag}")"; then
     if [[ -z "${current}" || "${current}" == "<no value>" ]]; then
         echo "${image}:${tag} predates the ${label} label; moving it to run ${new}"
-    elif [[ ! "${current}" =~ ^[0-9]+$ ]]; then
+    elif ! valid "${current}"; then
         echo "${image}:${tag} has an invalid ${label} label: '${current}'" >&2
         exit 1
-    elif ((new <= current)); then
+    elif ((10#${new} <= 10#${current})); then
         echo "::warning::Not moving ${tag}: it names run ${current}, this is run ${new}"
+        outcome false
         exit 0
     fi
 elif grep -q 'manifest unknown' "${err}"; then
@@ -52,3 +58,4 @@ if [[ "${now}" != "${digest}" ]]; then
     exit 1
 fi
 echo "${image}:${tag} -> ${digest} (run ${new})"
+outcome true

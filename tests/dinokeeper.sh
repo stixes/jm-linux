@@ -54,6 +54,9 @@ podman run --rm "${image}" bash -euo pipefail -c "${stub}"'
     # metadata fails here for review, since this test cannot tell whether systemd would merge it.
     id="$(. "${release}" && echo "${ID:-}")"
     arch="$(. "${release}" && echo "${ARCHITECTURE:-}")"
+    # Unset means "system portable"; an explicit scope must include system to merge on a running host.
+    read -r -a scope <<< "$(. "${release}" && echo "${SYSEXT_SCOPE-system portable}")"
+    [[ " ${scope[*]} " == *" system "* ]] || fail "extension SYSEXT_SCOPE=${scope[*]} excludes the running system"
     [[ "${id}" == _any ]] || fail "extension ID=${id:-unset}; expected _any (review against systemd-sysext)"
     [[ "${arch}" == "$(uname -m | tr _ -)" ]] || fail "extension ARCHITECTURE=${arch:-unset} is not $(uname -m)"
     "${install_cmd[@]}" | grep -q "up to date" || fail "a second install did not see itself up to date"

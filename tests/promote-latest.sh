@@ -15,6 +15,8 @@ work="$(mktemp -d)"
 name="jm-linux-promote-test-$$"
 cleanup() {
     podman rm -f "${name}" > /dev/null 2>&1 || true
+    # Only this run's own image tags.
+    podman images --format '{{.Repository}}:{{.Tag}}' | grep "/${name}:" | xargs -r podman rmi > /dev/null 2>&1 || true
     rm -rf "${work}"
 }
 trap cleanup EXIT
@@ -40,8 +42,8 @@ push() {
     mkdir -p "${dir}"
     echo "${RANDOM}" > "${dir}/f"
     printf 'FROM scratch\nCOPY f /f\n%s\n' "${1:+LABEL io.github.stixes.jm-linux.run-number=$1}" > "${dir}/Containerfile"
-    podman build -q -t "jm-linux-test:${1:-none}" "${dir}" > /dev/null
-    podman push -q "jm-linux-test:${1:-none}" "oci:${dir}/oci:x"
+    podman build -q -t "${name}:${1:-none}-${RANDOM}" --iidfile "${dir}/iid" "${dir}" > /dev/null
+    podman push -q "$(< "${dir}/iid")" "oci:${dir}/oci:x"
     digest="sha256:$(skopeo inspect --raw "oci:${dir}/oci:x" | sha256sum | cut -d' ' -f1)"
     skopeo copy -q --preserve-digests "oci:${dir}/oci:x" "docker://${image}@${digest}"
     echo "${digest}"
@@ -57,10 +59,13 @@ run7="$(push 7)"
 
 "${promote}" "${image}" "${tag}" "${run5}" > /dev/null
 expect_latest "${run5}" "first publication"
-"${promote}" "${image}" "${tag}" "${run6}" > /dev/null
+GITHUB_OUTPUT="${work}/out-moved" "${promote}" "${image}" "${tag}" "${run6}" > /dev/null
 expect_latest "${run6}" "a newer run moves latest"
-"${promote}" "${image}" "${tag}" "${run5}" > /dev/null
+GITHUB_OUTPUT="${work}/out-kept" "${promote}" "${image}" "${tag}" "${run5}" > /dev/null
 expect_latest "${run6}" "a re-run of an older run's digest does not"
+[[ "$(< "${work}/out-moved")" == promoted=true && "$(< "${work}/out-kept")" == promoted=false ]] ||
+    fail "promoted output: moved '$(< "${work}/out-moved")', kept '$(< "${work}/out-kept")'"
+echo "ok   reports promoted=true/false to the workflow"
 "${promote}" "${image}" "${tag}" "${run5_rebuilt}" > /dev/null
 expect_latest "${run6}" "an older run rebuilt later does not"
 "${promote}" "${image}" "${tag}" "${run6}" > /dev/null
@@ -72,6 +77,19 @@ expect_latest "${run7}" "a latest without the label is replaced"
 
 if "${promote}" "${image}" "${tag}" "${unlabeled}" > /dev/null 2>&1; then fail "promoted an image without the label"; fi
 expect_latest "${run7}" "a candidate without the label is refused"
+
+# Only canonical run numbers are compared: 010 would be octal 8, 08 an arithmetic error.
+for bad in 0 010 08 9223372036854775808; do
+    candidate="$(push "${bad}")"
+    if "${promote}" "${image}" "${tag}" "${candidate}" > /dev/null 2>&1; then fail "promoted run number ${bad}"; fi
+done
+expect_latest "${run7}" "non-canonical candidate run numbers are refused"
+skopeo copy -q --preserve-digests "docker://${image}@$(push 010)" "docker://${image}:${tag}"
+run9="$(push 9)"
+if "${promote}" "${image}" "${tag}" "${run9}" > /dev/null 2>&1; then fail "replaced a latest labeled 010"; fi
+[[ "$(latest)" != "${run9}" ]] || fail "replaced a latest labeled 010"
+echo "ok   a latest with a non-canonical run number is not replaced"
+skopeo copy -q --preserve-digests "docker://${image}@${run7}" "docker://${image}:${tag}"
 
 # A registry that fails to answer for the tag (not 'manifest unknown') must stop the promotion.
 cat > "${work}/failing/skopeo" << EOF

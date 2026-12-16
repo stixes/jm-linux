@@ -17,9 +17,11 @@ env:
 
 # Publishing runs only from main (never a PR, never a dispatched branch) and in one group, so two
 # runs never publish at once. A cancel is harmless: latest moves last, once the digest is signed.
+# queue: max keeps every waiting run, so a re-run of an old run cannot displace a newer pending one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'publish' || github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # Lint, build and test on every event; on main also write the image as an OCI layout and its
@@ -240,6 +242,8 @@ jobs:
   publish:
     needs: [build, sign]
     runs-on: ubuntu-24.04
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
     permissions:
       contents: read
       packages: write
@@ -282,14 +286,17 @@ jobs:
 
       - name: Move latest to the signed digest
         # Only forward, by the run-number label: a re-run of an older run never rolls latest back.
+        id: promote
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
         run: ci/promote-latest.sh "${IMAGE}" "${TAG}" "${DIGEST}"
 
   # Vulnerability visibility only: findings and scanner or artifact trouble never fail the run
   # (continue-on-error on the job), but the summary says when a scan or its upload failed.
+  # Scans only what was published: a declined (older) run has nothing to add to code scanning.
   scan:
     needs: [build, publish]
+    if: needs.publish.outputs.promoted == 'true'
     runs-on: ubuntu-24.04
     continue-on-error: true
     permissions:
