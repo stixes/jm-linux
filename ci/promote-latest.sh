@@ -23,19 +23,22 @@ label=io.github.stixes.jm-linux.run-number
 
 err="$(mktemp)"
 trap 'rm -f "${err}"' EXIT
-# A run number as GitHub writes it: a positive decimal without leading zeros, short enough for
-# bash arithmetic. Anything else is refused, never compared.
-valid() { [[ "$1" =~ ^[1-9][0-9]{0,17}$ ]]; }
 outcome() { echo "published=$1" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 # Prints skopeo's JSON for docker://$1; fails with skopeo's error in ${err}.
 inspect() { skopeo inspect --no-tags "docker://$1" 2> "${err}"; }
-# Prints the label from JSON on stdin; fails if the image has no such label (key absent).
-run_number() { jq -er --arg l "${label}" '(.Labels // {}) | if has($l) then .[$l] else error("absent") end'; }
+# Prints the run number from skopeo's JSON on stdin, or "absent" when the image has no such label.
+# Fails on a label that is not a run number as GitHub writes it: a positive decimal without
+# leading zeros, short enough for bash arithmetic. Checked on the raw JSON string, before the
+# shell could strip a trailing newline.
+run_number() {
+    jq -er --arg l "${label}" '(.Labels // {}) | if has($l) then .[$l]
+        | if type == "string" and test("\\A[1-9][0-9]{0,17}\\z") then . else error("invalid") end
+        else "absent" end'
+}
 
 candidate="$(inspect "${image}@${digest}")" || { cat "${err}" >&2; exit 1; }
-new="$(run_number <<< "${candidate}" 2> /dev/null)" || new="(no label)"
-if ! valid "${new}"; then
-    echo "${image}@${digest} has no valid ${label} label (got '${new}')" >&2
+if ! new="$(run_number <<< "${candidate}" 2> /dev/null)" || [[ "${new}" == absent ]]; then
+    echo "${image}@${digest} has no valid ${label} label" >&2
     exit 1
 fi
 
@@ -47,10 +50,10 @@ if current_json="$(inspect "${image}:${tag}")"; then
         exit 0
     fi
     if ! current="$(run_number <<< "${current_json}" 2> /dev/null)"; then
-        echo "${image}:${tag} predates the ${label} label; moving it to run ${new}"
-    elif ! valid "${current}"; then
-        echo "${image}:${tag} has an invalid ${label} label: '${current}'" >&2
+        echo "${image}:${tag} has an invalid ${label} label" >&2
         exit 1
+    elif [[ "${current}" == absent ]]; then
+        echo "${image}:${tag} predates the ${label} label; moving it to run ${new}"
     elif ((10#${new} <= 10#${current})); then
         echo "::warning::Not moving ${tag}: it names run ${current}, this is run ${new}"
         outcome false

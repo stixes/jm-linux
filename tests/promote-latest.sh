@@ -38,20 +38,39 @@ for _ in $(seq 30); do
 done
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
-# Pushes a one-file image by digest and prints the digest. $1 is the run-number label's value as
-# written in a LABEL instruction (5, "", "<no value>"), or - for no label.
+# Writes stdin as a blob of OCI layout $1; prints "<digest> <size>".
+put_blob() {
+    local tmp="$1/blob.tmp" sum
+    cat > "${tmp}"
+    sum="$(sha256sum "${tmp}" | cut -d' ' -f1)"
+    mv "${tmp}" "$1/blobs/sha256/${sum}"
+    echo "sha256:${sum} $(stat -c %s "$1/blobs/sha256/${sum}")"
+}
+# Pushes a one-file image by digest and prints the digest. $1 is the run-number label's exact
+# value (5, empty, "<no value>", "7" plus a newline), or - for no label. The label is written into
+# the image config of the OCI layout directly, since podman escapes control characters in labels.
 push() {
-    local dir digest
+    local dir oci manifest config cfg man digest
     dir="$(mktemp -d "${work}/img.XXXXXX")"
+    oci="${dir}/oci"
     echo "${RANDOM}" > "${dir}/f"
-    {
-        printf 'FROM scratch\nCOPY f /f\n'
-        if [[ "$1" != - ]]; then printf 'LABEL io.github.stixes.jm-linux.run-number=%s\n' "$1"; fi
-    } > "${dir}/Containerfile"
+    printf 'FROM scratch\nCOPY f /f\n' > "${dir}/Containerfile"
     podman build -q -t "${name}:${dir##*.}" --iidfile "${dir}/iid" "${dir}" > /dev/null
-    podman push -q "$(< "${dir}/iid")" "oci:${dir}/oci:x"
-    digest="sha256:$(skopeo inspect --raw "oci:${dir}/oci:x" | sha256sum | cut -d' ' -f1)"
-    skopeo copy -q --preserve-digests "oci:${dir}/oci:x" "docker://${image}@${digest}"
+    podman push -q "$(< "${dir}/iid")" "oci:${oci}:x"
+    if [[ "$1" != - ]]; then
+        manifest="${oci}/blobs/sha256/$(jq -r '.manifests[0].digest' "${oci}/index.json" | cut -d: -f2)"
+        config="${oci}/blobs/sha256/$(jq -r '.config.digest' "${manifest}" | cut -d: -f2)"
+        read -r -a cfg <<< "$(jq -cj --arg v "$1" \
+            '.config.Labels = ((.config.Labels // {}) + {"io.github.stixes.jm-linux.run-number": $v})' \
+            "${config}" | put_blob "${oci}")"
+        read -r -a man <<< "$(jq -cj --arg d "${cfg[0]}" --argjson s "${cfg[1]}" \
+            '.config.digest = $d | .config.size = $s' "${manifest}" | put_blob "${oci}")"
+        jq --arg d "${man[0]}" --argjson s "${man[1]}" '.manifests[0].digest = $d | .manifests[0].size = $s' \
+            "${oci}/index.json" > "${oci}/index.new"
+        mv "${oci}/index.new" "${oci}/index.json"
+    fi
+    digest="sha256:$(skopeo inspect --raw "oci:${oci}:x" | sha256sum | cut -d' ' -f1)"
+    skopeo copy -q --preserve-digests "oci:${oci}:x" "docker://${image}@${digest}"
     echo "${digest}"
 }
 latest() { skopeo inspect --no-tags --format '{{.Digest}}' "docker://${image}:${tag}"; }
@@ -88,12 +107,12 @@ set_latest "$(push -)"
 run7="$(push 7)"
 expect "${run7}" published=true "${run7}" "a latest without the label is replaced"
 
-for bad in - '""' '"<no value>"' 0 010 08 9223372036854775808; do
-    refuse "$(push "${bad}")" "has no valid" "a candidate labeled ${bad} is refused"
+for bad in - '' '<no value>' 0 010 08 9223372036854775808 $'7\n' ' 7'; do
+    refuse "$(push "${bad}")" "has no valid" "a candidate labeled '${bad//$'\n'/\\n}' is refused"
 done
-for bad in '""' '"<no value>"' 010; do
+for bad in '' '<no value>' 010 $'7\n'; do
     set_latest "$(push "${bad}")"
-    refuse "$(push 9)" "has an invalid" "a latest labeled ${bad} is not replaced"
+    refuse "$(push 9)" "has an invalid" "a latest labeled '${bad//$'\n'/\\n}' is not replaced"
 done
 set_latest "${run7}"
 

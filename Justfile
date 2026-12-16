@@ -44,8 +44,10 @@ trust-published:
     key=/etc/pki/containers/jm-linux.pub
     if cmp -s "${image_key}" "${src_key}"; then key="${image_key}"; fi
 
-    # jq reads an empty file as no input and succeeds; refuse anything but a policy object.
-    if ! jq -e 'type == "object" and (.default | type == "array")' "${policy}" > /dev/null 2>&1; then
+    # Exactly one policy object with a non-empty default (jq alone would accept an empty file or
+    # several documents); anything else is refused before any change.
+    if ! jq -se 'length == 1 and (.[0] | type == "object" and (.default | type == "array" and length > 0)
+        and all(.default[]; type == "object" and (.type | type == "string")))' "${policy}" > /dev/null 2>&1; then
         printf '%s is empty or not a containers policy. Restore it (on bootc: sudo cp /usr/etc/containers/policy.json %s), then run this again.\n' \
             "${policy}" "${policy}" >&2
         exit 1
