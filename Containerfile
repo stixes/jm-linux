@@ -7,7 +7,7 @@ COPY flatpak /flatpak
 COPY ujust /ujust
 
 # dinokeeper's bootstrap: installs the sysadmin agent as a system extension (github.com/stixes/dinokeeper).
-FROM ghcr.io/stixes/dinokeeper:latest@sha256:04fcb36f71e366f1c5405a20ddeba8f3447ac9a7d55f4a42ae038d2728f196f8 AS dinokeeper
+FROM ghcr.io/stixes/dinokeeper:latest@sha256:3dad65f7e256fe8935adc7d7818b4f5fb9d27b24aa9fd2028ed8ce383154ef83 AS dinokeeper
 
 FROM ghcr.io/ublue-os/bluefin-dx:stable
 
