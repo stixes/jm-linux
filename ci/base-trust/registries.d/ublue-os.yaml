@@ -1,0 +1,4 @@
+# Fetches the cosign signatures ci/base-trust/policy.json requires for the base image.
+docker:
+  ghcr.io/ublue-os:
+    use-sigstore-attachments: true

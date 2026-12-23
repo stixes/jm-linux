@@ -7,9 +7,21 @@ just_dir=/usr/share/ublue-os/just
 entry="${just_dir}/00-entry.just"
 drop=(devmode toggle-devmode install-system-flatpaks bluefin-apps rebase-helper changelogs)
 
-before="$(just --justfile "${entry}" --summary | tr ' ' '\n')"
+drop_json="$(printf '%s\n' "${drop[@]}" | jq -R . | jq -sc .)"
+# ujust's full recipe and alias definitions (attributes, docs, parameters, bodies), imports included.
+dump() { just --justfile "${entry}" --dump --dump-format json; }
+# Everything that must survive: the recipes not dropped and the aliases not pointing at one.
+kept() {
+    jq -S --argjson drop "${drop_json}" '{
+        recipes: (.recipes | with_entries(select(.key as $k | $drop | index($k) | not))),
+        aliases: (.aliases | with_entries(select(.value.target as $t | $drop | index($t) | not)))
+    }'
+}
+
+before="$(dump)"
 for name in "${drop[@]}"; do
-    grep -qx "${name}" <<< "${before}" || { echo "Bluefin no longer defines ujust ${name}" >&2; exit 1; }
+    jq -e --arg n "${name}" '.recipes | has($n)' <<< "${before}" > /dev/null ||
+        { echo "Bluefin no longer defines ujust ${name}" >&2; exit 1; }
 done
 
 # Drops each recipe with its comments and attributes, and every alias pointing at one.
@@ -26,13 +38,19 @@ for f in "${just_dir}/system.just" "${just_dir}/changelog.just"; do
     mv "${f}.new" "${f}"
 done
 
-after="$(just --justfile "${entry}" --summary | tr ' ' '\n')"
-for name in "${drop[@]}"; do
-    if grep -qx "${name}" <<< "${after}"; then
-        echo "ujust ${name} still defined" >&2
-        exit 1
-    fi
-done
+# The text edit above assumes Bluefin's formatting; check its result as just parses it.
+after="$(dump)"
+left="$(jq -r --argjson drop "${drop_json}" \
+    '(.recipes | keys[] | select(. as $k | $drop | index($k))), (.aliases[] | select(.target as $t | $drop | index($t)) | .name)' \
+    <<< "${after}")"
+if [[ -n "${left}" ]]; then
+    printf 'ujust still defines: %s\n' "${left}" >&2
+    exit 1
+fi
+if ! diff <(kept <<< "${before}") <(kept <<< "${after}") >&2; then
+    echo "Removing ${drop[*]} changed other ujust recipes or aliases (diff above)" >&2
+    exit 1
+fi
 
 rm /usr/bin/ublue-rollback-helper
 sed -i -e '/^.ujust rebase-helper. /d' -e '/^.ujust changelogs. /d' /usr/share/ublue-os/motd/tips/10-tips.md

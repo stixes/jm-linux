@@ -1,0 +1,5 @@
+# Never in the build context: signing keys, git history, VM disks.
+cosign.key
+*.key
+.git/
+vm/output/

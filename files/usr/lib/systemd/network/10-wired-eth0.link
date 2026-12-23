@@ -1,7 +1,11 @@
 # Wired NICs (onboard, USB dock) are named eth0; wifi keeps its predictable name.
 # Path= matches hardware only (udev ID_PATH), so docker/bridge/veth devices are untouched.
 # Name= applies because no NamePolicy= is set; 10- sorts ahead of 99-default.link.
-# A second wired NIC cannot also take eth0 and keeps the kernel's ethN.
+# One name for whichever wired NIC is present, which is the usual laptop case: onboard or a dock.
+# With several present at once, the first one renamed takes eth0 and the others keep the kernel's
+# ethN, so which port is eth0 then depends on probe order. To pin eth0 to one NIC, give that NIC
+# PermanentMACAddress= under [Match] in a lower-numbered .link file in /etc/systemd/network, and
+# give the other wired NICs a .link file with a name outside ethN, so they cannot take eth0 first.
 [Match]
 Type=ether
 Path=pci-* usb-* platform-*
